@@ -107,7 +107,6 @@ jobs:
           tests/test_clangd_adapter_unit.py
           tests/test_final_policy_fingerprint_migration.py
           tests/policy_one_producer.py
-          tests/prepared_model_method.py
 
       - name: Type check analysis runtime
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
