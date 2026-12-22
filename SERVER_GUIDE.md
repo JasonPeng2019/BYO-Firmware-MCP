@@ -221,6 +221,15 @@ opens an unverified raw session. A missing/mistaken/ambiguous UID refuses before
 opening; rediscover and select the intended probe. Raw identity is unasserted,
 and a generic core does not prove package identity or programming support.
 
+A no-setup connect without a target uses the target that the probe's board
+catalogue names. When that exact target is not installed, the connection is
+generic and cannot program flash; the connect result and each flash refusal name
+the missing target. Disconnect, then call
+`connect(board_id, probe_uid="<same UID>", device_pack="<path to the .pack file>")`
+with the CMSIS device family pack that defines that target. `device_pack` is
+never combined with `target`, never brings another device's flash algorithm, and
+asserts no silicon or package identity.
+
 Known-profile discovery preserves its run binding. A missing assigned probe or
 one demonstrably owned by another board in this server produces unavailable
 guidance without a substitute `board_validate` route. Other inventory stays

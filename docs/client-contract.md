@@ -40,6 +40,14 @@ probe; a target override alone does not select one. Raw identity stays
 unasserted, including when generic core access succeeds. Setup-lite/full
 connections use profile policy and refuse these overrides.
 
+A no-setup connection made without a target uses the target that the probe's
+board catalogue names. When that exact target is not installed, the connection
+is generic and cannot program flash; the connect result and each flash refusal
+name the missing target. `connect(board_id, probe_uid, device_pack)` supplies
+it: `device_pack` is the path of the CMSIS device family pack (`.pack`) that
+defines that target. It is never combined with `target`, never brings another
+device's flash algorithm, and asserts no silicon or package identity.
+
 Copy each route's `load_call`, `next_call`, `plan_initialization_call`, and
 server-known `plan_action_parameters_template` values directly. Never ask the
 user for a board ID, connection ID, stable UART identity, current port path,

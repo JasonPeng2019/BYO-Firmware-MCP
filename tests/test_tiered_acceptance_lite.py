@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -513,6 +514,46 @@ class TieredLiteEvidenceAcceptanceTests(unittest.TestCase):
             self.assertEqual([entry["index"] for entry in batch["completed"]], [0])
             writes = [call for call in backend.calls if call[0] == "write_memory"]
             self.assertEqual([call[2:] for call in writes], [(0x20000000, 7, 32)])
+            server.disconnect("board")
+
+    def test_public_no_setup_connect_takes_a_device_pack_and_never_with_a_target(self) -> None:
+        """A device pack reaches the backend with no target; a named target takes no pack."""
+
+        class CatalogueBackend(DeterministicTargetBackend):
+            def open(self, **kwargs):
+                # A real generic session reports the exact target its catalogue names.
+                handle = super().open(**kwargs)
+                missing = None if kwargs.get("pack_path") else "stm32l476rgtx"
+                metadata = replace(session_metadata(handle), catalogue_target=missing)
+                return replace(handle, metadata=metadata)
+
+        with isolated_project() as root, tiered_test_server(root) as server:
+            backend = CatalogueBackend()
+            server.configure_tiered_test_seams(backend=backend)
+            pack = root / "vendor.pack"
+            pack.write_bytes(b"device pack")
+            request = {"board_id": "board", "probe_uid": _PROBE_UID}
+            with patch.object(server, "_hardware_inventory", _setup_inventory()):
+                generic = public_text(server, "connect", request)
+                # The generic connection names the missing exact target and the next call.
+                self.assertIn("exact target 'stm32l476rgtx'", generic)
+                self.assertIn("device_pack", generic)
+                with self.assertRaisesRegex(ValueError, "disconnect first"):
+                    server.connect("board", probe_uid=_PROBE_UID, device_pack=str(pack))
+                server.disconnect("board")
+                with self.assertRaisesRegex(ValueError, "never both"):
+                    server.connect(
+                        "board", probe_uid=_PROBE_UID, target="nrf52840", device_pack=str(pack)
+                    )
+                exact = public_text(server, "connect", {**request, "device_pack": str(pack)})
+            opened = [call[1] for call in backend.calls if call[0] == "open"]
+            self.assertEqual(len(opened), 2, opened)
+            self.assertIsNone(opened[0]["pack_path"])
+            self.assertIsNone(opened[1]["target"])
+            self.assertEqual(opened[1]["pack_path"], pack.resolve())
+            digest = hashlib.sha256(b"device pack").hexdigest()
+            self.assertEqual(opened[1]["pack_sha256"], digest)
+            self.assertNotIn("is not installed", exact)
             server.disconnect("board")
 
     def test_public_lite_setup_completes_from_only_what_the_server_shows(self) -> None:

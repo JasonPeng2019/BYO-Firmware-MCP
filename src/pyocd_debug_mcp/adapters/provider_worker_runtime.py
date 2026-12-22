@@ -253,6 +253,7 @@ def _timeouts(raw: object) -> ServerTimeoutConfig:
 
 
 def _metadata(handle: TargetSessionHandle) -> dict[str, Any]:
+    from pyocd_debug_mcp.adapters.swd_pyocd import uninstalled_catalogue_target
     from pyocd_debug_mcp.probe_inventory import probe_family_from_pyocd_probe
 
     session = handle.session
@@ -273,6 +274,7 @@ def _metadata(handle: TargetSessionHandle) -> dict[str, Any]:
         "probe_family": probe_family_from_pyocd_probe(probe),
         "live_part_number": str(part_number) if part_number else None,
         "runtime_token": metadata.runtime_token,
+        "catalogue_target": uninstalled_catalogue_target(session),
     }
 
 

@@ -48,8 +48,12 @@ _MASS_ERASE_REMEDY = (
 
 
 _FLASH_TARGET_REMEDY = (
-    "Reconnect with the exact pyOCD or CMSIS-pack target for this device instead of a "
-    "generic target such as cortex_m, then retry with an artifact addressed to its flash."
+    "Flash needs this device's own flash algorithm, never another chip's. When the message "
+    "says the exact target this probe's board catalogue names is not installed, call "
+    "disconnect, then connect with the same probe_uid, no target, and device_pack set to "
+    "the CMSIS device family pack (.pack) that defines that target. Otherwise reconnect "
+    "with the exact pyOCD or CMSIS-pack target for this device instead of a generic target "
+    "such as cortex_m. Then retry with an artifact addressed to its flash."
 )
 _FLASH_ARTIFACT_REMEDY = (
     "Pass an .elf, .axf or .hex artifact, or a .bin with an explicit base_address."

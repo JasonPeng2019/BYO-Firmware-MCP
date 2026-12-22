@@ -29,6 +29,9 @@ class TargetSessionMetadata:
     route_used: str
     target_override: str | None
     runtime_token: str
+    # The exact target the probe's board catalogue names, when it is not installed and
+    # this session is therefore on the generic target; None in every other case.
+    catalogue_target: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

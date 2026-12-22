@@ -2022,6 +2022,33 @@ def _promote_open_session(
         raise
 
 
+def _no_setup_device_pack(
+    device_pack: str, *, target: str | None, no_setup: bool
+) -> tuple[Path, str]:
+    """Check one caller-supplied device pack file before a no-setup connect.
+
+    The pack supplies device support only, for the exact target the selected probe's
+    board catalogue names; the adapter takes the target from the probe and refuses a
+    pack that does not define it. A named target never takes a pack, so the explicit
+    raw-target route accepts exactly what it did before.
+    """
+
+    if not no_setup:
+        raise ValueError("device_pack is only for a no-setup board.")
+    if target is not None:
+        raise ValueError(
+            "device_pack supplies device support for the exact target this probe's board "
+            "catalogue names; pass device_pack or target, never both."
+        )
+    try:
+        path = resolve_project_path(device_pack, strict=True)
+        if path.suffix.casefold() != ".pack":
+            raise ValueError("device_pack must be the path of a CMSIS device pack (.pack) file.")
+        return path, sha256_bytes(read_pack_bytes(path))
+    except (OSError, PackProvisionError) as exc:
+        raise ValueError(f"device_pack cannot be read: {exc}") from exc
+
+
 def _connect_impl(
     board_id: str,
     unique_id: str | None = None,
@@ -2030,6 +2057,7 @@ def _connect_impl(
     *,
     allow_environment_overrides: bool,
     allow_missing_profile: bool = False,
+    device_pack: str | None = None,
 ) -> str:
     """Assign one connected probe session to the required logical board.
 
@@ -2044,6 +2072,8 @@ def _connect_impl(
         board_config: Path to an extra board-config file for the guarded override path.
         allow_environment_overrides: Whether guarded/manual launch-time override variables may
             participate. Public normal connect always passes false.
+        device_pack: No-setup only, and never with ``target``: a CMSIS device pack file
+            that defines the exact target the selected probe's board catalogue names.
     """
     with connection_manager.lock_for(board_id):
         started = time.monotonic()
@@ -2053,8 +2083,15 @@ def _connect_impl(
             "board_id": board_id,
             "board_config": board_config,
         }
+        if device_pack is not None:
+            normalized_args["device_pack"] = device_pack
         existing = connection_manager.maybe_connection(board_id)
         if existing is not None:
+            if device_pack is not None:
+                raise ValueError(
+                    "This board is already connected; disconnect first, then connect with "
+                    "device_pack."
+                )
             if unique_id is not None:
                 requested_uid = _resolve_probe_uid_for_connect(None, unique_id)
                 if not _connect_selector_matches(requested_uid, existing):
@@ -2087,6 +2124,12 @@ def _connect_impl(
             # A no-setup connection is target-only.  Inactive compatibility
             # profiles must not become an identity assertion by accident.
             no_setup_target_only = policy_state.tier is Tier.NO_SETUP and allow_missing_profile
+            device_pack_path: Path | None = None
+            device_pack_sha256: str | None = None
+            if device_pack is not None:
+                device_pack_path, device_pack_sha256 = _no_setup_device_pack(
+                    device_pack, target=target, no_setup=no_setup_target_only
+                )
             if policy_state.tier in {Tier.SETUP_LITE, Tier.SETUP_FULL}:
                 if policy_state.profile_snapshot is None:
                     raise ProfileError(
@@ -2139,6 +2182,11 @@ def _connect_impl(
                 or (os.environ.get("PYOCD_TARGET") if allow_environment_overrides else None)
                 or None
             )
+            if device_pack_path is not None and tgt is not None:
+                raise ValueError(
+                    "device_pack supplies device support only for the target this probe's "
+                    "board catalogue names, and this board already resolves a target."
+                )
             try:
                 stored_profile = protected_profile
                 if stored_profile is None and not no_setup_target_only:
@@ -2179,13 +2227,19 @@ def _connect_impl(
                             "generic profile target override must match its exact PDSC target"
                         )
                     tgt = stored_profile.board.pyocd_target
+            # A saved profile's pack and a no-setup device pack never occur together.
+            pack_path = device_pack_path
+            pack_sha256 = device_pack_sha256
+            if selected_pack is not None:
+                pack_path = selected_pack.path
+                pack_sha256 = selected_pack.spec.sha256
             handle = target_control.open_session(
                 board=board,
                 unique_id=uid,
                 target=tgt,
                 server_timeouts=_staged_server_timeouts,
-                pack_path=(selected_pack.path if selected_pack is not None else None),
-                pack_sha256=(selected_pack.spec.sha256 if selected_pack is not None else None),
+                pack_path=pack_path,
+                pack_sha256=pack_sha256,
                 pdsc_device=selected_pdsc_device,
             )
         except Exception as exc:  # noqa: BLE001 - preserve the original connect error
@@ -2250,6 +2304,25 @@ def _connect_impl(
             f"{metadata.probe_uid or '(unknown)'} via {metadata.route_used}.{suffix} "
             f"session_id={runtime_session.session_id}"
         )
+        target_note: str | None = None
+        if metadata.catalogue_target is not None:
+            target_note = (
+                "This connection is generic because the exact target "
+                f"'{metadata.catalogue_target}' that this probe's board catalogue names is not "
+                "installed. Memory, registers and run control work; flash_raw is refused. To "
+                "flash, do not name another chip's target. Get the CMSIS device family pack "
+                f"(a .pack file) that defines '{metadata.catalogue_target}' from the silicon "
+                "vendor or the Arm/Keil pack index, call disconnect, then call connect with "
+                "the same probe_uid, no target, and device_pack set to that file's path."
+            )
+        elif device_pack is not None:
+            target_note = (
+                f"Using the exact target '{metadata.target_override}' that this probe's "
+                "board catalogue names, with the flash algorithm from the supplied device "
+                "pack. This asserts no silicon or package identity."
+            )
+        if target_note is not None:
+            result = f"{result}\n{target_note}"
         _record_event(
             "connect",
             normalized_args,
@@ -2264,13 +2337,20 @@ def _connect_impl(
 
 
 @mcp.tool()
-def connect(board_id: str, probe_uid: str | None = None, target: str | None = None) -> str:
+def connect(
+    board_id: str,
+    probe_uid: str | None = None,
+    target: str | None = None,
+    device_pack: str | None = None,
+) -> str:
     """Connect an assigned board, or deliberately select a no-setup raw probe.
 
     A new raw label requires probe_uid (a current full or unambiguous partial UID)
     or a setup_overview assignment. The string "null" is invalid; JSON null omits
     the selector. Raw target overrides do not assert silicon/package identity.
-    Setup-lite/full use their saved profile and accept neither override.
+    device_pack is a CMSIS device pack file for the exact target the probe's board
+    catalogue names when that target is not installed; it is never combined with
+    target. Setup-lite/full use their saved profile and accept no override.
     """
 
     state = _tier_router.state_for(board_id)
@@ -2281,11 +2361,13 @@ def connect(board_id: str, probe_uid: str | None = None, target: str | None = No
             target=target,
             allow_environment_overrides=False,
             allow_missing_profile=True,
+            device_pack=device_pack,
         )
-    if probe_uid is not None or target is not None:
+    if probe_uid is not None or target is not None or device_pack is not None:
         raise TierRouteRefusal(
             "tier/wrong-route",
-            "Only a no-setup board may supply probe_uid or target to connect; use its configured profile route.",
+            "Only a no-setup board may supply probe_uid, target or device_pack to connect; "
+            "use its configured profile route.",
             ("connect",),
         )
     return _connect_impl(board_id, allow_environment_overrides=False)
@@ -7206,10 +7288,11 @@ def _get_setup_status(board_id: str) -> Mapping[str, object]:
             "capabilities": routes,
             # The handshake sends every tier here for the build helper.
             "build_guidance": _native_build_guidance(
-                "Build guidance is advisory and not safety authority. Building touches no "
-                "hardware. To program the result, use the flash route that capabilities in "
-                "this status reports for this board; a raw route applies no safety-map "
-                "containment and succeeds only when every addressed byte reads back."
+                "Build guidance is advisory and not safety authority. Compiling and "
+                "linking touch no hardware; do not put a flash or debug command after '--'. "
+                "To program the result, use the flash route that capabilities in this status "
+                "reports for this board; a raw route applies no safety-map containment and "
+                "succeeds only when every addressed byte reads back."
             ),
             "project_root": str(_project_root),
         }

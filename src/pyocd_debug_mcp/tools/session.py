@@ -24,6 +24,7 @@ def build_session_handlers(services: SessionToolServices) -> dict[str, Callable[
         board_id: str,
         probe_uid: str | None = None,
         target: str | None = None,
+        device_pack: str | None = None,
     ) -> str:
         """Connect an assigned board or explicitly selected no-setup raw probe.
 
@@ -31,9 +32,18 @@ def build_session_handlers(services: SessionToolServices) -> dict[str, Callable[
         probe_uid must match one visible probe (full or unambiguous partial UID);
         the string "null" is invalid. target overrides alone do not select a probe
         or prove exact silicon/package identity. Setup-lite/full use their profile.
+
+        device_pack is only for a no-setup board whose connect result or flash refusal
+        says the exact target that its probe's board catalogue names is not installed.
+        Pass the path of the CMSIS device family pack (.pack) that defines that target,
+        with the same probe_uid and no target: the catalogue's own target is then used
+        with that pack's flash algorithm. Never pass device_pack together with target.
         """
 
-        return wrap_layer2_response(services.connect(board_id, probe_uid=probe_uid, target=target))
+        result = services.connect(
+            board_id, probe_uid=probe_uid, target=target, device_pack=device_pack
+        )
+        return wrap_layer2_response(result)
 
     def disconnect(board_id: str) -> str:
         """Close the named board session and release only its connection."""

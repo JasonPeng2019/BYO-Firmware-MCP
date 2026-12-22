@@ -71,6 +71,7 @@ from pyocd_debug_mcp.target_errors import (
     ResetLineUnavailableError,
     TargetConnectionError,
     TargetControlError,
+    TargetInputError,
     TargetStateError,
 )
 from pyocd_debug_mcp.timeouts import (
@@ -243,12 +244,41 @@ def _typed_backend_error(exc: Exception) -> TargetControlError:
     return TargetConnectionError(message)
 
 
-def _require_flash_support(target: Any, image: FlashImage) -> None:
+def uninstalled_catalogue_target(session: object) -> str | None:
+    """Name the exact target a generic session stands in for, when there is one.
+
+    Set only when the live target is the generic one, the probe's board catalogue
+    names an exact target, and that target is not installed. A session on a real
+    target, or a probe that names no board, yields None.
+    """
+
+    probe = getattr(session, "probe", None)
+    with _backend_stdout_to_stderr():
+        board_info = getattr(probe, "associated_board_info", None)
+    named = getattr(board_info, "target", None)
+    live = getattr(getattr(session, "board", None), "target_type", None)
+    if not isinstance(named, str) or not named.strip() or not isinstance(live, str):
+        return None
+    catalogue_target = normalise_target_type_name(named)
+    if (
+        normalise_target_type_name(live) != _GENERIC_TARGET
+        or catalogue_target == _GENERIC_TARGET
+        or catalogue_target in TARGET
+    ):
+        return None
+    return catalogue_target
+
+
+def _require_flash_support(
+    target: Any, image: FlashImage, catalogue_target: str | None = None
+) -> None:
     """Refuse unless every addressed byte lies in live flash with a usable algorithm.
 
     pyOCD's FileProgrammer logs and skips ELF/HEX data it has no flash region for,
     then returns normally, so this mirrors FlashLoader.add_data's region walk before
     any reset or programming. RAM-addressed bytes are refused: flash means flash.
+    ``catalogue_target`` only chooses the advice in the refusal; it never changes
+    what is refused.
     """
 
     try:
@@ -267,13 +297,26 @@ def _require_flash_support(target: Any, image: FlashImage) -> None:
                     or not getattr(flash, "has_required_sequences", True)
                 ):
                     part = getattr(target, "part_number", None) or "unknown"
+                    advice = (
+                        "Connect with the exact pyOCD or CMSIS-pack target for this device "
+                        "rather than a generic target such as cortex_m, and flash only "
+                        "addresses in its flash regions."
+                    )
+                    if catalogue_target is not None:
+                        advice = (
+                            "This connection is generic because the exact target "
+                            f"'{catalogue_target}' that this probe's board catalogue "
+                            "names is not installed. Do not name another chip's target. "
+                            "Get the CMSIS device family pack (a .pack file) that defines "
+                            f"'{catalogue_target}' from the silicon vendor or the Arm/Keil "
+                            "pack index, call disconnect, then call connect with the same "
+                            "probe_uid, no target, and device_pack set to that file's "
+                            "path. Then flash again."
+                        )
                     raise FlashTargetSupportError(
                         f"The live target '{part}' has no programmable flash algorithm for "
                         f"addressed artifact bytes at 0x{address:08X} (range 0x{start:08X}-"
-                        f"0x{end - 1:08X}); nothing was reset, erased or programmed. Connect "
-                        "with the exact pyOCD or CMSIS-pack target for this device rather than "
-                        "a generic target such as cortex_m, and flash only addresses in its "
-                        "flash regions."
+                        f"0x{end - 1:08X}); nothing was reset, erased or programmed. {advice}"
                     )
                 address = int(region.end) + 1
     except FlashTargetSupportError:
@@ -747,6 +790,35 @@ class PyOCDSWDInterface(SWDInterface):
             )
 
     @staticmethod
+    def _catalogue_target_for_device_pack(probe_uid: str | None) -> str:
+        """Return the one target a pack supplied without a target may provide.
+
+        A device pack given with no target carries device support only. The target
+        is the one this probe's own board catalogue names, never a name from the
+        caller, so this route cannot reach another chip's flash algorithm. It is
+        for a catalogue target that is not installed; an installed one needs no pack.
+        """
+
+        with _backend_stdout_to_stderr():
+            probe = _choose_unique_probe(probe_uid)
+        if probe is None:
+            raise ProbeNotFoundError("No matching debug probe found.")
+        named = getattr(getattr(probe, "associated_board_info", None), "target", None)
+        if not isinstance(named, str) or not named.strip():
+            raise TargetInputError(
+                "This probe's board catalogue names no target, so a device pack cannot "
+                "select one; nothing was connected. Connect without device_pack."
+            )
+        catalogue_target = normalise_target_type_name(named)
+        if catalogue_target in TARGET:
+            raise TargetInputError(
+                f"The exact target '{catalogue_target}' that this probe's board catalogue "
+                "names is already installed; nothing was connected. Connect without "
+                "device_pack."
+            )
+        return catalogue_target
+
+    @staticmethod
     def _verify_session_pack_source(
         session: object,
         target: str | None,
@@ -792,6 +864,18 @@ class PyOCDSWDInterface(SWDInterface):
             or os.environ.get("PYOCD_TARGET")
             or None
         )
+        # A pack with no named target is the no-setup device-pack route: the caller
+        # gives device support, and the probe's own board catalogue gives the target.
+        named_target = target or (board.pyocd_target if board else None)
+        catalogue_pack_route = pack_path is not None and not named_target
+        if catalogue_pack_route:
+            if target_override is not None:
+                raise TargetInputError(
+                    "PYOCD_TARGET names a target for this server, so a device pack cannot "
+                    "select the probe's catalogue target; nothing was connected. Connect "
+                    "without device_pack."
+                )
+            target_override = self._catalogue_target_for_device_pack(probe_uid)
         options = build_session_options(board, target_override, server_timeouts)
         if protocol is not None:
             if protocol not in {"default", "swd", "jtag"}:
@@ -821,6 +905,19 @@ class PyOCDSWDInterface(SWDInterface):
                 verified_pack_for_target(target_override) if target_override is not None else None
             )
             pack_object = _cmsis_pack_for(selected_pack) if selected_pack is not None else None
+        if catalogue_pack_route and pack_object is not None:
+            defined = [
+                device
+                for device in pack_object.devices
+                if normalise_target_type_name(device.part_number) == target_override
+            ]
+            if len(defined) != 1:
+                raise TargetInputError(
+                    "The device pack does not define exactly one device named "
+                    f"'{target_override}', the exact target this probe's board catalogue "
+                    "names; nothing was connected. Supply the CMSIS device family pack "
+                    "that defines that device."
+                )
         if pack_object is not None:
             options = dict(options or {})
             options["pack"] = [pack_object]
@@ -1239,7 +1336,8 @@ class PyOCDSWDInterface(SWDInterface):
         with snapshot_flash_artifact(firmware, expected_sha256=artifact_sha256) as snapshot:
             image = derive_flash_image(snapshot, base_address=base_address)
         with _backend_stdout_to_stderr():
-            _require_flash_support(handle.session.target, image)
+            missing_target = uninstalled_catalogue_target(handle.session)
+            _require_flash_support(handle.session.target, image, missing_target)
 
     def flash(
         self,
@@ -1259,7 +1357,8 @@ class PyOCDSWDInterface(SWDInterface):
             image = derive_flash_image(snapshot, base_address=base_address)
             target = handle.session.target
             with _backend_stdout_to_stderr():
-                _require_flash_support(target, image)
+                missing_target = uninstalled_catalogue_target(handle.session)
+                _require_flash_support(target, image, missing_target)
 
             # Match `pyocd load`'s proven pre-reset sequence. On STM32/ST-Link, skipping
             # this can make the Python API flash path fail even though the CLI succeeds.
