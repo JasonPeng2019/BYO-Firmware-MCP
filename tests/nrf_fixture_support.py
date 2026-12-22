@@ -24,6 +24,7 @@ from pyocd_debug_mcp.setup_flow.validate import (
 )
 from tests.tiered_acceptance_support import (
     DeterministicTargetBackend,
+    approved_setup_plan,
     isolated_project,
     public_text,
     tiered_test_server,
@@ -185,23 +186,26 @@ def nrf_registered_pack_fixture(testcase: unittest.TestCase) -> SimpleNamespace:
     )
     # Inventory and device calls are the only simulated setup inputs. All
     # support replay, PDF capture, map generation, validation and publication run.
-    with patch.object(
-        server._board_validator,
-        "_backend",
-        ValidationBackend(
-            inventory=lambda: ValidationInventory(
-                probes=(
-                    ValidationProbe(
-                        probe.probe_id, probe.description, probe.probe_family, probe.usb_serial
-                    ),
-                )
+    with (
+        patch.object(
+            server._board_validator,
+            "_backend",
+            ValidationBackend(
+                inventory=lambda: ValidationInventory(
+                    probes=(
+                        ValidationProbe(
+                            probe.probe_id, probe.description, probe.probe_family, probe.usb_serial
+                        ),
+                    )
+                ),
+                target_supported=server._validation_target_supported,
+                connect=server._validation_connect,
+                read_memory=server._validation_read,
+                capture_serial=server._validation_capture,
+                close=server._validation_close,
             ),
-            target_supported=server._validation_target_supported,
-            connect=server._validation_connect,
-            read_memory=server._validation_read,
-            capture_serial=server._validation_capture,
-            close=server._validation_close,
         ),
+        approved_setup_plan(server, user, "setup-full"),
     ):
         testcase.addCleanup(server.disconnect, board_id)
         for phase in (

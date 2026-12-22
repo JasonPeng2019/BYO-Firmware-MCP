@@ -158,6 +158,7 @@ provider_worker.main()
         from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
         from pyocd_debug_mcp.adapters.swd_process import _board_record
         from pyocd_debug_mcp.board_config import BoardConfig
+        from pyocd_debug_mcp.flash_image import FlashResult
         from pyocd_debug_mcp.timeouts import default_server_timeout_config
 
         long_text = "x" * 20_000
@@ -176,7 +177,16 @@ provider_worker.main()
         record = json.loads(json.dumps(_board_record(board)))
         self.assertEqual(_board(record), board)
         _validate_arguments("read_memory_block", {"address": 0, "length": 70_000})
-        _validate_arguments("flash", {"path": long_text, "halt_after_reset": False})
+        _validate_arguments(
+            "flash",
+            {
+                "path": long_text,
+                "halt_after_reset": False,
+                "base_address": None,
+                "artifact_sha256": None,
+            },
+        )
+        flashed = FlashResult(((0x0800_0000, 0x0800_0010),), "running")
 
         reset = Mock(return_value=None)
         session = SimpleNamespace(
@@ -203,11 +213,12 @@ provider_worker.main()
                     "supported_core_registers": ("pc", "r0"),
                     "halt": None,
                     "resume": None,
-                    "step": None,
+                    "step": 0x08000002,
                     "reset": None,
                     "reset_and_halt": None,
                     "release_reset": None,
-                    "flash": None,
+                    "check_flash_support": None,
+                    "flash": flashed,
                     "recover": None,
                     "supports_recovery": True,
                     "set_breakpoint": None,
@@ -260,11 +271,23 @@ provider_worker.main()
             "supported_core_registers": ({}, ["pc", "r0"]),
             "halt": ({}, None),
             "resume": ({}, None),
-            "step": ({}, None),
+            "step": ({}, 0x08000002),
             "reset": ({}, None),
             "reset_and_halt": ({}, None),
             "release_reset": ({}, None),
-            "flash": ({"path": long_text, "halt_after_reset": False}, None),
+            "check_flash_support": (
+                {"path": long_text, "base_address": None, "artifact_sha256": "a" * 64},
+                None,
+            ),
+            "flash": (
+                {
+                    "path": long_text,
+                    "halt_after_reset": False,
+                    "base_address": 0x0800_0000,
+                    "artifact_sha256": None,
+                },
+                flashed.to_document(),
+            ),
             "recover": ({}, None),
             "supports_recovery": ({"mechanism": "fake"}, True),
             "set_breakpoint": ({"address": 4}, None),

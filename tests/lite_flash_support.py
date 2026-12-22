@@ -25,7 +25,12 @@ import subprocess
 import sys
 import time
 from mcp.server.fastmcp.exceptions import ToolError
-from tiered_acceptance_support import DeterministicTargetBackend, isolated_project, public_text
+from tiered_acceptance_support import (
+    DeterministicTargetBackend,
+    approved_setup_plan,
+    isolated_project,
+    public_text,
+)
 import struct
 from pathlib import Path
 
@@ -143,10 +148,10 @@ class PublicationObservingBackend(DeterministicTargetBackend):
         self.board_id = board_id
         self.policies_at_programming = []
 
-    def flash(self, handle, firmware, *, halt_after_reset):
+    def flash(self, handle, firmware, *, halt_after_reset, **kwargs):
         state = CapabilityPolicyRepository(self.root).resolve(self.board_id)
         self.policies_at_programming.append(state)
-        return super().flash(handle, firmware, halt_after_reset=halt_after_reset)
+        return super().flash(handle, firmware, halt_after_reset=halt_after_reset, **kwargs)
 
 
 def fresh_full_project(function):
@@ -293,19 +298,22 @@ class FullGenericAllocationCase(PublicActions, unittest.TestCase):
         )
         # Only hardware inventory/reads/open/close are simulated. Setup, evidence
         # replay, safety generation, repository publication and gate decisions run.
-        with patch.object(
-            self.server._board_validator,
-            "_backend",
-            ValidationBackend(
-                inventory=lambda: ValidationInventory(
-                    probes=(ValidationProbe("full-probe", "ST-Link", "stlink", "full-serial"),)
+        with (
+            patch.object(
+                self.server._board_validator,
+                "_backend",
+                ValidationBackend(
+                    inventory=lambda: ValidationInventory(
+                        probes=(ValidationProbe("full-probe", "ST-Link", "stlink", "full-serial"),)
+                    ),
+                    target_supported=self.server._validation_target_supported,
+                    connect=self.server._validation_connect,
+                    read_memory=self.server._validation_read,
+                    capture_serial=self.server._validation_capture,
+                    close=self.server._validation_close,
                 ),
-                target_supported=self.server._validation_target_supported,
-                connect=self.server._validation_connect,
-                read_memory=self.server._validation_read,
-                capture_serial=self.server._validation_capture,
-                close=self.server._validation_close,
             ),
+            approved_setup_plan(self.server, user, "setup-full"),
         ):
             for phase in (
                 self.server._setup_connection_phase,

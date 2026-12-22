@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
-from pyocd_debug_mcp.capabilities.policy import CapabilityPolicyRepository, Tier
+from pyocd_debug_mcp.capabilities.policy import (
+    CapabilityPolicyError,
+    CapabilityPolicyRepository,
+    Tier,
+)
 from pyocd_debug_mcp.capabilities.routing import TierRouteRefusal, TierRouter
 
 from tests.tiered_acceptance_support import (
+    DeterministicTargetBackend,
     assert_refusal,
     confirmed_lite_policy,
     isolated_project,
     known_good_full_policy,
     public_call,
+    public_text,
     tiered_test_server,
 )
 
@@ -72,6 +79,97 @@ class TieredMatrixAcceptanceTests(unittest.TestCase):
             with self.subTest(operation=operation), self.assertRaises(TierRouteRefusal) as raised:
                 method(operation, "corrupt_board")
             self.assertEqual(raised.exception.code, "tier/corrupt-policy")
+
+    def test_lost_setup_record_stays_blocked_until_its_exact_backup_is_restored(self) -> None:
+        """A damaged committed record is repaired only from the backup its pointer names."""
+
+        original = self.repository.resolve(FULL_BOARD)
+        pointer = json.loads(self.repository.pointer_path(FULL_BOARD).read_text(encoding="utf-8"))
+        generation = (
+            self.repository.board_root(FULL_BOARD)
+            / "generations"
+            / f"{pointer['generation_id']}.json"
+        )
+        backup = self.root / "generation-backup.json"
+        backup.write_bytes(generation.read_bytes())
+        generation.unlink()
+
+        with self.assertRaises(TierRouteRefusal) as raised:
+            self.router.require_safe("read_memory_address", FULL_BOARD)
+        self.assertEqual(raised.exception.code, "tier/corrupt-policy")
+        needed = self.repository.recovery_requirements(FULL_BOARD)
+        self.assertEqual(needed["generation_id"], pointer["generation_id"])
+        self.assertEqual(needed["next_call"]["tool"], "board_policy_restore")
+
+        altered = self.root / "altered-backup.json"
+        altered.write_bytes(backup.read_bytes() + b" ")
+        with self.assertRaises(CapabilityPolicyError):
+            self.repository.restore_committed_generation(FULL_BOARD, str(altered))
+        self.assertFalse(generation.exists())
+
+        restored = self.repository.restore_committed_generation(FULL_BOARD, str(backup))
+        self.assertEqual(restored, original)
+        self.assertEqual(self.repository.resolve(FULL_BOARD), original)
+
+    def test_public_restore_repairs_the_record_without_reviving_old_readiness(self) -> None:
+        """The public repair route restores the exact record and demands fresh validation."""
+
+        original = self.repository.resolve(FULL_BOARD)
+        pointer = json.loads(self.repository.pointer_path(FULL_BOARD).read_text(encoding="utf-8"))
+        generation = (
+            self.repository.board_root(FULL_BOARD)
+            / "generations"
+            / f"{pointer['generation_id']}.json"
+        )
+        committed = generation.read_bytes()
+        backup = self.root / "generation-backup.json"
+        backup.write_bytes(committed)
+        request = {"board_id": FULL_BOARD}
+
+        with tiered_test_server(self.root) as server:
+            fake = DeterministicTargetBackend()
+            server.configure_tiered_test_seams(backend=fake, policy_repository=self.repository)
+            handle = fake.open(board=None, unique_id="restore-probe", target="nrf52840")
+            connection = server._promote_open_session(
+                FULL_BOARD, handle, gate_reason="AT05 readiness before the record is lost"
+            )
+            try:
+                server.gate_manager.stamp_validation(
+                    board_id=FULL_BOARD,
+                    connection_id=connection.connection_id,
+                    probe_identity="restore-probe",
+                    observed_mcu="nRF52840",
+                    validation_run="validation-before-loss",
+                    map_digest="map-before-loss",
+                )
+                # While the record is intact, this readiness admits a guarded read.
+                server._require_layer0("read_memory_address", FULL_BOARD)
+
+                generation.unlink()
+                with self.assertRaisesRegex(Exception, "corrupt committed") as lost:
+                    public_text(server, "read_memory_address", request)
+                self.assertIn("board_policy_restore", str(lost.exception))
+
+                load = {**request, "tool_name": "board_policy_restore"}
+                loaded = json.loads(public_text(server, "load_setup_tool", load))
+                self.assertEqual(loaded["status"], "setup_tool_loaded", loaded)
+                self.assertEqual(loaded["recovery"]["generation_id"], pointer["generation_id"])
+
+                restore = {**request, "generation_backup_path": str(backup)}
+                restored = json.loads(public_text(server, "board_policy_restore", restore))
+                self.assertEqual(restored["status"], "policy_restore_completed", restored)
+                self.assertIs(restored["validation_required"], True)
+                self.assertIs(restored["ready_for_code"], False)
+                self.assertEqual(generation.read_bytes(), committed)
+                self.assertEqual(self.repository.resolve(FULL_BOARD), original)
+
+                # The readiness from before the loss no longer admits the same guarded read.
+                self.assertIsNone(server.gate_manager.snapshot(FULL_BOARD))
+                with self.assertRaisesRegex(Exception, "requires fresh validation") as stale:
+                    server._require_layer0("read_memory_address", FULL_BOARD)
+                self.assertEqual(stale.exception.code, "gate/validation-required")
+            finally:
+                server.disconnect(FULL_BOARD)
 
     def test_every_full_raw_tool_is_refused_by_the_public_mcp_dispatch_before_schema_or_io(
         self,

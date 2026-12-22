@@ -17,6 +17,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from pyocd_debug_mcp import server
 from pyocd_debug_mcp.kernel.operations import (
+    MAX_WAIT_DURATION_MS,
     OperationTimeoutError,
     current_operation,
     dispatch,
@@ -261,3 +262,33 @@ class AsyncQueueDeadlineTests(_OwnershipFixture):
 
         anyio.run(scenario)
         self.assertEqual(self.events, [])
+
+    @pytest.mark.mvp
+    def test_public_wait_cancellation_frees_the_board_for_the_next_call(self) -> None:
+        owner = self.connect("owner")
+        request = {"board_id": BOARD, "ms": MAX_WAIT_DURATION_MS}
+
+        def handler_entered() -> bool:
+            waits = [op for op in self.managed if op.tool_name == "wait"]
+            return any(op.handler_started_at is not None for op in waits)
+
+        async def scenario() -> None:
+            async with anyio.create_task_group() as group:
+                waiting = self.launch(group, partial(server.mcp.call_tool, "wait", request))
+                await _until(lambda: waiting["done"].is_set() or handler_entered())
+                # Let the real handler block in its sleep before the client call is cancelled.
+                await anyio.sleep(0.2)
+                self.assertFalse(waiting["done"].is_set(), waiting)
+                cancelled_at = anyio.current_time()
+                waiting["scope"].cancel()
+                await self.done(waiting)
+                self.assertIsInstance(waiting["error"], anyio.get_cancelled_exc_class())
+                # A wait owns no debug transport, so cancelling it leaves the connection valid.
+                self.assert_healthy_owner(owner)
+                # The cancelled 30-second wait no longer holds the board for the next call.
+                await self.call("halt", self.read_current, HANG_GUARD_SECONDS)
+                self.facts["freed_after_seconds"] = anyio.current_time() - cancelled_at
+
+        anyio.run(scenario)
+        self.assertIn(("read_memory", "owner"), self.backend.snapshot())
+        self.assertLess(self.facts["freed_after_seconds"], HANG_GUARD_SECONDS)

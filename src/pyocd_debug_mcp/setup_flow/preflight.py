@@ -155,6 +155,9 @@ class PreflightInventory:
     """
 
     uart_hook_contract_call: Mapping[str, Any] | None = None
+    # Geometry-capable installed targets, not exact-part bindings. The agent must
+    # research compatibility and the server must still live-test the candidate.
+    installed_target_candidates: tuple[str, ...] = ()
 
     def normalized(self) -> PreflightInventory:
         """Return a stable-order, duplicate-free inventory for reporting/routing."""
@@ -175,6 +178,7 @@ class PreflightInventory:
             blocking_error=self.blocking_error,
             hook_contract_call=self.hook_contract_call,
             uart_hook_contract_call=self.uart_hook_contract_call,
+            installed_target_candidates=unique_text(self.installed_target_candidates),
         )
 
     def to_report(self, user_input: SetupUserInput) -> dict[str, Any]:
@@ -196,6 +200,7 @@ class PreflightInventory:
             "built_in_targets": list(normalized.built_in_targets),
             "manifest_targets": list(normalized.manifest_targets),
             "exact_detected_targets": list(normalized.exact_detected_targets),
+            "installed_target_candidates": list(normalized.installed_target_candidates),
             "build_configurations": [asdict(item) for item in normalized.build_configurations],
         }
 
@@ -304,7 +309,7 @@ class PreflightEngine:
             )
 
         selected_probe = self._select_by_id(current.probes, selections.probe_id, "probe_id")
-        if len(current.probes) > 1 and selected_probe is None:
+        if selected_probe is None and (selections.probe_id is not None or len(current.probes) > 1):
             choices = tuple(
                 FriendlyChoice(item.probe_id, item.friendly_label(), "Connected debug probe")
                 for item in current.probes
@@ -437,6 +442,20 @@ class PreflightEngine:
         # 4. Target research is requested only after all local/user ambiguity is settled.
         if len(current.exact_detected_targets) != 1:
             qualifier = "No" if not current.exact_detected_targets else "More than one"
+            target_guidance = (
+                "Research official support for an installed_target_candidates entry and the "
+                "immutable exact MCU part, then submit pyocd_target, evidence, "
+                "and reasoning_summary through continue_setup. These candidates have matching "
+                "installed device metadata and usable geometry, not live identity proof. "
+                "A core name or compatible "
+                "CPUID does not establish exact package identity. Alternatively research one "
+                "official CMSIS-Pack; use that route if installed support is incompatible or "
+                "insufficient. "
+                if current.installed_target_candidates
+                else "No eligible installed target continuation is available. Research one "
+                "official CMSIS-Pack for the immutable MCU part; the server will derive "
+                "the target. "
+            )
             return PreflightDecision(
                 "setup_research_required",
                 (
@@ -445,9 +464,9 @@ class PreflightEngine:
                     else "setup/ambiguous-exact-target"
                 ),
                 self._prompt(
-                    f"{qualifier} exact verified device-support binding was detected. Research "
-                    "one official CMSIS-Pack for the immutable MCU part; the server will derive "
-                    "the target. Do not ask the user for a pack or target identifier."
+                    f"{qualifier} exact verified device-support binding was detected. "
+                    + target_guidance
+                    + "Do not ask the user for a pack or target identifier."
                 ),
                 selected_probe=selected_probe,
                 selected_serial=selected_serial,

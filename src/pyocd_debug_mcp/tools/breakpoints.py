@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from pyocd_debug_mcp.kernel.operations import wrap_layer2_response
+from pyocd_debug_mcp.project_paths import resolve_project_path
 from pyocd_debug_mcp.services.session_runtime import PolicyRefusal, SessionRecord, ToolOutcome
 from pyocd_debug_mcp.services.symbols import ResolvedSymbol, is_elf_artifact
 
@@ -78,7 +79,12 @@ def build_breakpoint_handlers(
         symbol_or_address: str | int,
         elf_artifact: str,
     ) -> str:
-        """Set one symbol-backed or explicit breakpoint under a fixed plan."""
+        """Set a symbol or byte-address breakpoint using the current ELF and plan.
+
+        Flash/code outside confirmed writable RAM uses hardware only. Exhaustion
+        refuses without code patches; remove an owned hardware breakpoint and retry.
+        Confirmed writable RAM retains backend-supported software breakpoints.
+        """
 
         started = time.monotonic()
         runtime = services.runtime_for(board_id)
@@ -88,7 +94,7 @@ def build_breakpoint_handlers(
             "elf_artifact": elf_artifact,
         }
         try:
-            artifact = Path(elf_artifact).expanduser().resolve(strict=True)
+            artifact = resolve_project_path(elf_artifact, strict=True)
         except (OSError, RuntimeError):
             return refuse(
                 "set_breakpoint",

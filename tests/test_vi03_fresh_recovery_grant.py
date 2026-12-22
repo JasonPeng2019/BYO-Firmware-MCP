@@ -13,6 +13,7 @@ from tests.recovery_fixture_support import (
     _assert_closed,
     _assert_no_replay,
     _grant_and_reserve,
+    _human_grant,
     _invoke_helper,
     _recover_calls,
     _release,
@@ -68,6 +69,19 @@ def _reconnect(server: Any, backend: DeterministicTargetBackend) -> None:
 
     handle = backend.open(board=None, unique_id="recovery-probe", target="nrf52840")
     server._promote_open_session(BOARD, handle, gate_reason="VI03 reconnect after recovery")
+
+
+def _connect_no_setup(
+    server: Any, root: Any, backend: DeterministicTargetBackend
+) -> ManualPermissionRepository:
+    """Give a board that was never set up a live session and this run's grant records."""
+
+    manual = ManualPermissionRepository(root, server.server_run.run_id)
+    manual.reset_startup()
+    server.configure_tiered_test_seams(backend=backend, manual_permission_repository=manual)
+    handle = backend.open(board=None, unique_id="recovery-probe", target="nrf52840")
+    server._promote_open_session(BOARD, handle, gate_reason="VI03 no-setup raw recovery")
+    return manual
 
 
 def _report_statuses(server: Any) -> Counter[str]:
@@ -219,6 +233,78 @@ class PublicRecoveryGrantLifecycleTests(unittest.TestCase):
                 self.assertEqual(_recover_calls(backend), 2)
             finally:
                 backend.release.set()
+                _release(server)
+
+
+class RawRecoveryGrantTests(unittest.TestCase):
+    def test_raw_erase_needs_a_fresh_grant_and_closes_the_one_it_spends(self) -> None:
+        with isolated_project() as root, tiered_test_server(root) as server:
+            backend = DeterministicTargetBackend(
+                recovery_supported=True, recover_error=RuntimeError(BACKEND_FAILURE)
+            )
+            manual = _configure_public_native_lite(server, root, backend)
+            try:
+                refused = json.loads(public_text(server, "target_unlock_raw", dict(UNLOCK)))
+                self.assertEqual(
+                    (refused["status"], refused["attempted"], refused["code"]),
+                    ("refused", False, "manual/locked"),
+                    refused,
+                )
+                self.assertEqual(_recover_calls(backend), 0)
+                self.assertIsNotNone(server.connection_manager.maybe_connection(BOARD))
+
+                issued = _human_grant(refused["manual_grant"])
+                self.assertEqual(issued["status"], "manual_grant_unlocked", issued)
+                failed = json.loads(public_text(server, "target_unlock_raw", dict(UNLOCK)))
+                self.assertEqual(failed["code"], "backend/recovery-failed", failed)
+                self.assertEqual(_recover_calls(backend), 1)
+                self.assertIsNone(server.connection_manager.maybe_connection(BOARD))
+                # The attempt closed its grant, so a fresh human grant can follow.
+                record = manual.status("mass-erase")
+                self.assertEqual((record.state, record.grant_id), ("locked", None), record)
+            finally:
+                _release(server)
+
+    def test_no_setup_raw_erase_spends_one_grant_and_success_retires_it(self) -> None:
+        with isolated_project() as root, tiered_test_server(root) as server:
+            backend = DeterministicTargetBackend(recovery_supported=True)
+            manual = _connect_no_setup(server, root, backend)
+            try:
+                live = server.connection_manager.maybe_connection(BOARD)
+                self.assertIsNotNone(live)
+                refused = json.loads(public_text(server, "target_unlock_raw", dict(UNLOCK)))
+                self.assertEqual(
+                    (refused["status"], refused["attempted"], refused["code"], refused["tier"]),
+                    ("refused", False, "manual/locked", "no-setup"),
+                    refused,
+                )
+                self.assertEqual(_recover_calls(backend), 0)
+                # A refusal leaves the live session and the locked record untouched.
+                self.assertIs(server.connection_manager.maybe_connection(BOARD), live)
+                record = manual.status("mass-erase")
+                self.assertEqual((record.state, record.grant_id), ("locked", None), record)
+
+                issued = _human_grant(refused["manual_grant"])
+                self.assertEqual(issued["status"], "manual_grant_unlocked", issued)
+                erased = json.loads(public_text(server, "target_unlock_raw", dict(UNLOCK)))
+                self.assertEqual((erased["status"], erased["tier"]), ("ok", "no-setup"), erased)
+                self.assertEqual(_recover_calls(backend), 1)
+                self.assertIsNone(server.connection_manager.maybe_connection(BOARD))
+                # The successful erase retired the approval it used.
+                record = manual.status("mass-erase")
+                self.assertEqual((record.state, record.grant_id), ("locked", None), record)
+                self.assertIsNone(record.claim_id)
+
+                # The used approval cannot authorize a second erase after reconnecting.
+                _reconnect(server, backend)
+                again = json.loads(public_text(server, "target_unlock_raw", dict(UNLOCK)))
+                self.assertEqual(
+                    (again["status"], again["attempted"], again["code"]),
+                    ("refused", False, "manual/locked"),
+                    again,
+                )
+                self.assertEqual(_recover_calls(backend), 1)
+            finally:
                 _release(server)
 
 

@@ -49,9 +49,14 @@ def _child_setup_response(batch: dict[str, object]) -> dict[str, object]:
     """Extract the JSON setup result returned by the public one-child fallback."""
 
     completed = batch.get("completed")
-    if not isinstance(completed, list) or len(completed) != 1:
+    if batch.get("status") in {"batch_failed", "batch_pending"}:
+        if completed != []:
+            raise AssertionError(f"stopped setup must have no successful prefix: {batch!r}")
+        child = batch.get("failure")
+    elif isinstance(completed, list) and len(completed) == 1:
+        child = completed[0]
+    else:
         raise AssertionError(f"setup fallback did not run exactly one child: {batch!r}")
-    child = completed[0]
     if not isinstance(child, dict) or child.get("tool_name") not in {
         "board_setup",
         "board_fix_setup",
@@ -139,6 +144,7 @@ def _accepted_setup_plan(
     display_name: str,
     target_tier: str,
     datasheet: Path,
+    mcu_part_number: str = "NO-PACK-PART",
 ) -> tuple[str, dict[str, object], dict[str, object]]:
     """Walk the visible overview/load/plan protocol and return its exact fallback."""
 
@@ -186,7 +192,7 @@ def _accepted_setup_plan(
     action = {
         **template,
         "target_tier": target_tier,
-        "mcu_part_number": "NO-PACK-PART",
+        "mcu_part_number": mcu_part_number,
         "requires_uart": False,
         "serial_baudrate": None,
         "serial_id": None,
@@ -321,11 +327,12 @@ class TieredLiteEvidenceAcceptanceTests(unittest.TestCase):
                     batch = _batch_payload(
                         public_text(server, fallback["tool_name"], fallback["arguments"])
                     )
-                    self.assertEqual(batch["status"], "batch_completed", batch)
+                    expected_status = "batch_completed" if address == 0x20000000 else "batch_failed"
+                    self.assertEqual(batch["status"], expected_status, batch)
                     completed = batch["completed"]
                     self.assertIsInstance(completed, list)
                     assert isinstance(completed, list)
-                    child = completed[0]
+                    child = completed[0] if completed else batch["failure"]
                     self.assertIsInstance(child, dict)
                     assert isinstance(child, dict)
                     self.assertEqual(child["tool_name"], "read_memory_address")
@@ -383,7 +390,7 @@ class TieredLiteEvidenceAcceptanceTests(unittest.TestCase):
                 setup_batch = _batch_payload(
                     public_text(server, str(fallback["tool_name"]), fallback["arguments"])
                 )
-                self.assertEqual(setup_batch["status"], "batch_completed", setup_batch)
+                self.assertEqual(setup_batch["status"], "batch_pending", setup_batch)
                 pending = _child_setup_response(setup_batch)
                 self.assertEqual(pending["status"], "setup_research_required", pending)
                 self.assertTrue(
@@ -461,13 +468,182 @@ class TieredLiteEvidenceAcceptanceTests(unittest.TestCase):
                         full_fallback["arguments"],
                     )
                 )
-                self.assertEqual(full_batch["status"], "batch_completed", full_batch)
+                self.assertEqual(full_batch["status"], "batch_failed", full_batch)
                 full_failure = _child_setup_response(full_batch)
                 self.assertEqual(full_failure["status"], "setup_blocked", full_failure)
                 self.assertIn("setup/reviewed-support-not-found", _phase_codes(full_failure))
                 full_state = CapabilityPolicyRepository(root).resolve(full_board)
                 self.assertEqual(full_state.tier, Tier.NO_SETUP)
                 self.assertTrue(full_state.setup_incomplete)
+
+    def test_public_batch_stops_at_its_first_failed_step(self) -> None:
+        """A failed step ends the batch: earlier results are kept and later steps never run."""
+
+        with isolated_project() as root, tiered_test_server(root) as server:
+            backend = DeterministicTargetBackend()
+            server.configure_tiered_test_seams(
+                backend=backend, auto_target_resolver=lambda _board: "nrf52840"
+            )
+            with patch.object(server, "_hardware_inventory", _setup_inventory()):
+                public_text(
+                    server,
+                    "connect",
+                    {"board_id": "board", "probe_uid": _PROBE_UID, "target": "nrf52840"},
+                )
+            backend.calls.clear()
+            actions = [
+                {
+                    "tool_name": "write_memory_raw",
+                    "arguments": {"board_id": "board", "address": 0x20000000, "value": 7},
+                },
+                {
+                    "tool_name": "read_memory_raw",
+                    "arguments": {"board_id": "board", "address": -1},
+                },
+                {
+                    "tool_name": "write_memory_raw",
+                    "arguments": {"board_id": "board", "address": 0x20000004, "value": 9},
+                },
+            ]
+            batch = _batch_payload(
+                public_text(server, "action_batch", {"board_id": "board", "actions": actions})
+            )
+            self.assertEqual(batch["status"], "batch_failed", batch)
+            self.assertEqual(batch["failure"]["index"], 1)
+            self.assertEqual([entry["index"] for entry in batch["completed"]], [0])
+            writes = [call for call in backend.calls if call[0] == "write_memory"]
+            self.assertEqual([call[2:] for call in writes], [(0x20000000, 7, 32)])
+            server.disconnect("board")
+
+    def test_public_lite_setup_completes_from_only_what_the_server_shows(self) -> None:
+        """Setup-lite must be finishable by a client that knows only the server's replies.
+
+        Every answer below is built from the question the server returned: its
+        listed required fields and its own example. No fixture supplies the shape.
+        """
+
+        with isolated_project() as root, tiered_test_server(root) as server:
+            server.configure_tiered_test_seams(backend=DeterministicTargetBackend())
+            with (
+                patch.object(server, "_hardware_inventory", _setup_inventory()),
+                patch.object(
+                    server._setup_workflow,
+                    "inventory_provider",
+                    side_effect=lambda _input: _ready_setup_preflight(),
+                ),
+            ):
+                board, _action, accepted = _accepted_setup_plan(
+                    self,
+                    server,
+                    display_name="Server-guided lite board",
+                    target_tier="setup-lite",
+                    datasheet=_minimal_local_pdf(root, "guided-lite.pdf"),
+                )
+                fallback = accepted["stable_client_fallback"]
+                assert isinstance(fallback, dict)
+                asked = _child_setup_response(
+                    _batch_payload(
+                        public_text(server, str(fallback["tool_name"]), fallback["arguments"])
+                    )
+                )
+                self.assertEqual(asked["status"], "setup_research_required", asked)
+                form = asked["accepted_response"]
+                assert isinstance(form, dict)
+                required = form["response_schema"]["required"]
+                example = form["response_example"]
+                self.assertTrue(required, form)
+                answer = {name: example[name] for name in required}
+
+                def reply(response: dict[str, object]) -> str:
+                    return public_text(
+                        server,
+                        "continue_setup",
+                        {
+                            "board_id": board,
+                            "continuation_id": asked["continuation_id"],
+                            "response": response,
+                        },
+                    )
+
+                # A wrong answer names the wrong field and leaves setup open.
+                dropped = required[-1]
+                with self.assertRaisesRegex(Exception, rf"missing fields: response\.{dropped}"):
+                    reply({name: value for name, value in answer.items() if name != dropped})
+                self.assertEqual(json.loads(reply(answer))["accepted"], "lite_confirmation")
+
+                paired = accepted["paired_action_fallbacks"]
+                assert isinstance(paired, list)
+                repair_call = paired[0]["call"]
+                assert isinstance(repair_call, dict)
+                finished = _child_setup_response(
+                    _batch_payload(
+                        public_text(server, str(repair_call["tool_name"]), repair_call["arguments"])
+                    )
+                )
+                self.assertEqual(finished["status"], "setup_completed", finished)
+                capabilities = public_call(server, "get_capabilities", {"board_id": board})
+                self.assertEqual(capabilities["tier"], "setup-lite")
+
+    def test_public_lite_setup_reuses_a_board_that_is_already_connected(self) -> None:
+        """Setup on a connected board keeps that session when the target is answered."""
+
+        class ProviderReportingBackend(DeterministicTargetBackend):
+            def open(self, **kwargs):
+                # A real session reports its probe's provider; the plain fake does not.
+                handle = super().open(**kwargs)
+                metadata = replace(session_metadata(handle), probe_family=_PROBE_PROVIDER)
+                return replace(handle, metadata=metadata)
+
+            def read_memory(self, handle, address, width_bits, **kwargs):
+                value = super().read_memory(handle, address, width_bits, **kwargs)
+                return 0x410FC241 if address == 0xE000ED00 else value  # Cortex-M4 CPUID
+
+        with isolated_project() as root, tiered_test_server(root) as server:
+            backend = ProviderReportingBackend()
+            server.configure_tiered_test_seams(backend=backend)
+            with patch.object(server, "_hardware_inventory", _setup_inventory()):
+                overview = json.loads(
+                    public_text(server, "setup_overview", {"board_names": ["Connected lite board"]})
+                )
+                board = overview["routes"][0]["board_id"]
+                public_text(
+                    server,
+                    "connect",
+                    {"board_id": board, "probe_uid": _PROBE_UID, "target": "nrf52840"},
+                )
+                _board, _action, accepted = _accepted_setup_plan(
+                    self,
+                    server,
+                    display_name="Connected lite board",
+                    target_tier="setup-lite",
+                    datasheet=_minimal_local_pdf(root, "connected-lite.pdf"),
+                    mcu_part_number="nRF52840-QIAA",
+                )
+                fallback = accepted["stable_client_fallback"]
+                assert isinstance(fallback, dict)
+                asked = _child_setup_response(
+                    _batch_payload(
+                        public_text(server, str(fallback["tool_name"]), fallback["arguments"])
+                    )
+                )
+                self.assertEqual(asked["status"], "setup_research_required", asked)
+                choice = asked["accepted_response"]["alternatives"][0]
+                answer = {**choice["response"], "pyocd_target": choice["eligible_targets"][0]}
+                reply = json.loads(
+                    public_text(
+                        server,
+                        "continue_setup",
+                        {
+                            "board_id": board,
+                            "continuation_id": asked["continuation_id"],
+                            "response": answer,
+                        },
+                    )
+                )
+                self.assertEqual(reply["status"], "setup_continuation_accepted", reply)
+                opens = [call for call in backend.calls if call[0] == "open"]
+                self.assertEqual(len(opens), 1, "setup must reuse the user's live session")
+                server.disconnect(board)
 
     def test_public_lite_escalation_refuses_changed_uid_before_profile_commit(self) -> None:
         """The registered-provider positive never grants a changed probe identity."""
@@ -546,7 +722,7 @@ class TieredLiteEvidenceAcceptanceTests(unittest.TestCase):
                 self.assertEqual(session_metadata(changed_handle).probe_uid, "FR04-CHANGED-PROBE")
                 self.assertEqual(len(closed_handles), 1, closed_handles)
                 self.assertIs(closed_handles[0], changed_handle)
-                self.assertEqual(failed_batch["status"], "batch_completed", failed_batch)
+                self.assertEqual(failed_batch["status"], "batch_failed", failed_batch)
                 failed = _child_setup_response(failed_batch)
                 self.assertEqual(failed["status"], "setup_connection_failed", failed)
                 self.assertIn("setup/live-connect-failed", _phase_codes(failed))

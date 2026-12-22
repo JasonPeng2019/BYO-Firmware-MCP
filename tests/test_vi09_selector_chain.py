@@ -319,7 +319,12 @@ class SelectorChain(unittest.TestCase):
     def test_actual_uidless_session_token_reuses_only_its_exact_active_handle(self):
         CMSISDAPProbe.devices = [CMSISDAPProbe("", "CMSIS-DAP UID-less live endpoint")]
         with self.chain() as (_, server):
-            server.connect("vi09_board")
+            # An unknown board name no longer adopts a lone probe, and a probe
+            # without a serial number cannot be named, so open its session directly.
+            handle = server.target_control.open_session(
+                board=None, unique_id=None, target="cortex_m"
+            )
+            server._promote_open_session("vi09_board", handle, gate_reason="UID-less session")
             managed = server.connection_manager.connection_for("vi09_board")
             token = managed.connection_id
             self.assertTrue(token.startswith("session:"))
@@ -329,11 +334,15 @@ class SelectorChain(unittest.TestCase):
             self.assertEqual(server._assigned_probe_uid_for_connect("vi09_board"), token)
             self.assertEqual(server._resolved_probe_uid_for_connection(token), token)
             probe = server.ValidationProbe(token, "UID-less live endpoint", "cmsisdap", None)
-            reused = server._validation_connect(SimpleNamespace(board_id="vi09_board"), probe, 1.0)
+            # Reuse also requires the live session's target to match the profile's.
+            profile = SimpleNamespace(
+                board_id="vi09_board", board=SimpleNamespace(pyocd_target="cortex_m")
+            )
+            reused = server._validation_connect(profile, probe, 1.0)
             self.assertIs(reused.handle, managed.handle)
             with self.assertRaisesRegex(TargetConnectionError, "does not match"):
                 server._validation_connect(
-                    SimpleNamespace(board_id="vi09_board"),
+                    profile,
                     replace(probe, probe_id="session:another"),
                     1.0,
                 )

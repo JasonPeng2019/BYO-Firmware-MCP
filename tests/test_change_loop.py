@@ -1,24 +1,31 @@
 """Routing, artifact selection, truthful flash state and recovery cleanup."""
 
 from __future__ import annotations
+import contextlib
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
+from pyocd_debug_mcp.adapters import swd_pyocd
 from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
+from pyocd_debug_mcp.adapters.swd_pyocd import PyOCDSWDInterface
+from pyocd_debug_mcp.flash_image import FlashImage, FlashResult, verify_flash_image
+from pyocd_debug_mcp.kernel.operations import (
+    FLASH_OPERATION_TIMEOUT_SECONDS,
+    operation_timeout_seconds,
+)
 from pyocd_debug_mcp.services.connections import BoardNotConnectedError, ConnectionManager
 from pyocd_debug_mcp import server
 from pyocd_debug_mcp.services.session_runtime import ActionContext, SessionRecord, ToolOutcome
+from pyocd_debug_mcp.target_errors import FlashVerificationError
 from pyocd_debug_mcp.tools.flash import FlashToolServices, build_flash_handlers
 
 
 class ChangeLoopSpecTests(unittest.TestCase):
-    def test_cl003_flash_tool_logs_and_explains_unconfirmed_state_without_running_claim(
-        self,
-    ) -> None:
-        from pyocd_debug_mcp.services.session_runtime import (
-            SessionRecord,
-        )
+    def _flash_application(self, backend_result: object) -> tuple[list[dict[str, object]], str]:
+        """Run the flash tool over a backend that returns ``backend_result``."""
 
         root = Path("test-run")
         runtime = SessionRecord(
@@ -35,7 +42,9 @@ class ChangeLoopSpecTests(unittest.TestCase):
         events: list[dict[str, object]] = []
         request = SimpleNamespace(
             artifact_path=Path("firmware.elf"),
-            identity=SimpleNamespace(as_log_fields=lambda: {"artifact_sha256": "digest"}),
+            identity=SimpleNamespace(
+                sha256="digest", as_log_fields=lambda: {"artifact_sha256": "digest"}
+            ),
         )
         services = FlashToolServices(
             runtime_for=lambda _board: runtime,
@@ -47,10 +56,18 @@ class ChangeLoopSpecTests(unittest.TestCase):
             maybe_handle_for=lambda _board: None,
             handle_for=lambda _board: object(),
             resolve_request=lambda *_args: request,
-            flash_target=lambda *_args: (Path("firmware.elf"), "reset_state_unconfirmed"),
+            flash_target=lambda *_args: (Path("firmware.elf"), backend_result),
             error_code=lambda _exc: "flash/backend",
         )
-        reply = build_flash_handlers(services)["flash_application"]("profile-board", "firmware.elf")
+        handler = build_flash_handlers(services)["flash_application"]
+        return events, handler("profile-board", "firmware.elf")
+
+    def test_cl003_flash_tool_logs_and_explains_unconfirmed_state_without_running_claim(
+        self,
+    ) -> None:
+        # Programming is proven by readback; only the final reset is unconfirmed.
+        verified = FlashResult(((0x0800_0000, 0x0800_0004),), "reset_state_unconfirmed")
+        events, reply = self._flash_application(verified)
 
         self.assertIn("reset state is unconfirmed", reply)
         self.assertIn("reconnect and check target state", reply)
@@ -58,8 +75,78 @@ class ChangeLoopSpecTests(unittest.TestCase):
         self.assertEqual(events[-1]["outcome_kind"], ToolOutcome.SUCCESS)
         self.assertEqual(
             events[-1]["details"],
-            {"target_state": "reset_state_unconfirmed", "safety_map_checked": True},
+            {
+                "programming": verified.programming_summary(),
+                "target_state": "reset_state_unconfirmed",
+                "safety_map_checked": True,
+            },
         )
+
+    def test_cl003_flash_that_does_not_read_back_is_reported_as_failed(self) -> None:
+        image = FlashImage(((0x0800_0000, b"\x01\x02\x03\x04"),))
+        # The chip still reads as erased, so programming is not verified.
+        with self.assertRaisesRegex(FlashVerificationError, "expected 0x01, read 0xFF"):
+            verify_flash_image(image, lambda _address, size: [0xFF] * size)
+        verify_flash_image(image, lambda _address, size: [1, 2, 3, 4][:size])
+
+        # A backend reply without readback proof is a failed flash, never a success.
+        with self.assertRaises(FlashVerificationError):
+            self._flash_application("running")
+
+    def test_cl003_real_adapter_fails_a_flash_that_does_not_read_back(self) -> None:
+        data = b"\x01\x02\x03\x04"
+        flash_region = SimpleNamespace(
+            is_flash=True, flash=SimpleNamespace(is_valid=True), end=0x0800_FFFF
+        )
+        target = Mock()
+        target.memory_map = SimpleNamespace(get_region_for_address=lambda *_: flash_region)
+        target.get_state.return_value = SimpleNamespace(name="RUNNING")
+        session = SimpleNamespace(target=target)
+        handle = TargetSessionHandle(session, None, "probe", "route", None)
+        with (
+            tempfile.TemporaryDirectory() as project,
+            patch.object(swd_pyocd, "_backend_stdout_to_stderr", contextlib.nullcontext),
+            patch.object(swd_pyocd, "FileProgrammer") as programmer,
+        ):
+            firmware = Path(project, "app.bin")
+            firmware.write_bytes(data)
+
+            def flash() -> FlashResult:
+                return PyOCDSWDInterface().flash(
+                    handle, firmware, halt_after_reset=False, base_address=0x0800_0000
+                )
+
+            # The programmer returns normally, but the chip still reads as erased.
+            target.read_memory_block8.side_effect = lambda _address, size: [0xFF] * size
+            with self.assertRaisesRegex(FlashVerificationError, "expected 0x01, read 0xFF"):
+                flash()
+            programmer.return_value.program.assert_called_once()
+            # Readback failed, so the adapter stopped before the final reset.
+            self.assertEqual(
+                target.mock_calls,
+                [call.reset_and_halt(), call.read_memory_block8(0x0800_0000, 4)],
+            )
+
+            # The same flash is reported as verified once the chip reads back the artifact.
+            target.read_memory_block8.side_effect = lambda _address, size: list(data[:size])
+            self.assertEqual(flash(), FlashResult(((0x0800_0000, 0x0800_0004),), "running"))
+
+    def test_cl003_project_relative_firmware_gets_its_disclosed_time_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as project:
+            image = Path(project, "large.bin")
+            image.write_bytes(bytes(512 * 1024))
+            base = {"base_address": "0x08000000"}
+            absolute = operation_timeout_seconds(
+                "flash_application", {**base, "artifact": str(image)}
+            )
+            # The installed server does not run in the project folder.
+            with patch.dict(os.environ, {"BYO_MCP_ARTIFACT_ROOT": project}):
+                relative = operation_timeout_seconds(
+                    "flash_application", {**base, "artifact": "large.bin"}
+                )
+
+        self.assertGreater(absolute, FLASH_OPERATION_TIMEOUT_SECONDS)
+        self.assertEqual(relative, absolute)
 
 
 class RecoveryCleanupRegressionTests(unittest.TestCase):

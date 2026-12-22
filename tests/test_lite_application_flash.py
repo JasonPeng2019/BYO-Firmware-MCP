@@ -83,6 +83,7 @@ class LiteApplicationFlashTests(PublicActions, unittest.TestCase):
         self.assertEqual(
             self.backend.calls[start:],
             [
+                ("check_flash_support", "vi01a-lite-probe", self.artifact.resolve(), None),
                 ("flash", "vi01a-lite-probe", self.artifact.resolve(), False),
                 ("release_reset", "vi01a-lite-probe"),
             ],

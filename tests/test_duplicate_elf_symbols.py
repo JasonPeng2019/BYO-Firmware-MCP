@@ -11,6 +11,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from pyocd_debug_mcp.capabilities.lite import normalize_lite_confirmation
 from pyocd_debug_mcp.capabilities.policy import CapabilityPolicyRepository, Tier
+from pyocd_debug_mcp.setup_flow.validate import ValidationInventory, ValidationProbe
 from pyocd_debug_mcp.tools import memory
 from tests.elf_symbol_fixture import FUNC, TEXT, ElfSymbol, elf32_symbols
 from tests.tiered_acceptance_support import (
@@ -283,7 +284,8 @@ class RegisteredMcpSymbolTests(unittest.TestCase):
         direct = (
             ("halt", {}, ("halt",)),
             ("resume", {}, ("resume",)),
-            ("step", {}, ("step", "read_core_register")),
+            # A completed step reports its own stop address; no separate read.
+            ("step", {}, ("step",)),
             ("reset_and_run", {}, ("reset",)),
             ("get_state", {}, ("get_state",)),
             (
@@ -343,15 +345,20 @@ class RegisteredMcpSymbolTests(unittest.TestCase):
     def test_registered_connection_and_disconnect_bindings(self) -> None:
         board = "public_connection"
         self.backend.calls.clear()
-        result = public_text(
-            self.server,
-            "connect",
-            {
-                "board_id": board,
-                "probe_uid": "public-probe",
-                "target": "nrf52840",
-            },
+        # An explicit probe choice must name a probe that is currently attached.
+        attached = ValidationInventory(
+            probes=(ValidationProbe("public-probe", "Public probe", "jlink", "public-probe"),)
         )
+        with patch.object(self.server, "_validation_inventory", return_value=attached):
+            result = public_text(
+                self.server,
+                "connect",
+                {
+                    "board_id": board,
+                    "probe_uid": "public-probe",
+                    "target": "nrf52840",
+                },
+            )
         self.assertNotIn("Refused", result)
         self.addCleanup(self.server.disconnect, board)
         opened = [call for call in self.backend.calls if call[0] == "open"]
@@ -394,6 +401,14 @@ class RegisteredMcpSymbolTests(unittest.TestCase):
         self.assertEqual(
             [call[2] for call in operations], [0x20000004, 0x20000004, 0x08000008, 0x08000004]
         )
+
+    def test_registered_breakpoint_accepts_a_project_relative_elf(self) -> None:
+        # The installed server does not run in the project folder.
+        response = self.invoke(
+            "set_breakpoint",
+            {"symbol_or_address": "unique_entry", "elf_artifact": self.path.name},
+        )
+        self.assertIn("Breakpoint set", response)
 
 
 if __name__ == "__main__":

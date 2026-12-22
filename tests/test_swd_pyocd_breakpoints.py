@@ -6,10 +6,13 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 
+from pyocd.core.memory_map import FlashRegion, MemoryMap, RamRegion
+from pyocd.core.target import Target
+
 from pyocd_debug_mcp.adapters import swd_pyocd
 from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
 from pyocd_debug_mcp.adapters.swd_pyocd import PyOCDSWDInterface
-from pyocd_debug_mcp.target_errors import TargetStateError
+from pyocd_debug_mcp.target_errors import TargetControlError, TargetStateError
 
 
 def hardware_breakpoint(
@@ -68,6 +71,9 @@ class FakeTarget:
         raw_instruction: object = 0xBE00,
         comparator_value: object = 1,
         raw_read_errors: tuple[Exception | None, ...] = (),
+        memory_map: MemoryMap | None = None,
+        hw_supported: bool = True,
+        hw_available: int = 2,
     ) -> None:
         self.accepted = accepted
         self.realized = initially_realized
@@ -87,12 +93,21 @@ class FakeTarget:
         self.raw_read_widths: list[tuple[int, bool]] = []
         self.pending_mutation: str | None = None
         self.calls: list[tuple[str, int | None]] = []
+        self.requested_types: list[Target.BreakpointType] = []
         self.selected_core_or_raise = SimpleNamespace(
             bp_manager=FakeBreakpointManager(self),
             ap=FakeAccessPort(self),
+            memory_map=memory_map
+            if memory_map is not None
+            else MemoryMap(RamRegion(start=0, length=0x10000)),
+            fpb=SimpleNamespace(
+                can_support_address=lambda _address: hw_supported,
+                available_breakpoints=hw_available,
+            ),
         )
 
-    def set_breakpoint(self, address: int) -> bool:
+    def set_breakpoint(self, address: int, type: Target.BreakpointType) -> bool:
+        self.requested_types.append(type)
         self.calls.append(("set_breakpoint", address))
         if self.accepted:
             self.pending_mutation = "install"
@@ -229,7 +244,7 @@ class BreakpointInstallationTests(unittest.TestCase):
         self.assertIn(("ap.read_memory", 0x1234), target.calls)
         self.assertEqual(target.raw_read_widths, [(16, True)])
 
-    def test_software_install_raw_mismatch_requires_recovery_even_after_rollback(self) -> None:
+    def test_software_install_raw_mismatch_reports_verified_rollback(self) -> None:
         target = FakeTarget(
             realized_after_flush=software_breakpoint(),
             raw_instruction=0x1234,
@@ -237,11 +252,50 @@ class BreakpointInstallationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             TargetStateError,
-            "could not be proven in physical code memory.*reflash",
-        ):
+            "could not be proven in physical code memory.*Rollback verified.*does not require reflashing",
+        ) as caught:
             PyOCDSWDInterface().set_breakpoint(handle_for(target), 0x1234)
 
         self.assertEqual(target.calls.count(("ap.read_memory", 0x1234)), 2)
+        self.assertNotIn("Disconnect", str(caught.exception))
+        self.assertEqual(target.raw_instruction, 0x1234)
+
+    def test_writable_flash_requests_hardware_explicitly(self) -> None:
+        target = FakeTarget(
+            memory_map=MemoryMap(
+                FlashRegion(start=0x1000, length=0x1000, blocksize=0x100, access="rwx")
+            ),
+            realized_after_flush=hardware_breakpoint(),
+        )
+        PyOCDSWDInterface().set_breakpoint(handle_for(target), 0x1235)
+        self.assertEqual(target.requested_types, [Target.BreakpointType.HW])
+
+    def test_missing_fpb_does_not_allow_writable_flash_software_fallback(self) -> None:
+        target = FakeTarget(
+            memory_map=MemoryMap(
+                FlashRegion(start=0x1000, length=0x1000, blocksize=0x100, access="rwx")
+            ),
+        )
+        target.selected_core_or_raise.fpb = None
+        with self.assertRaisesRegex(TargetControlError, "Hardware breakpoints are unavailable"):
+            PyOCDSWDInterface().set_breakpoint(handle_for(target), 0x1234)
+        self.assertEqual(target.requested_types, [])
+
+    def test_all_hardware_slots_in_use_does_not_fall_back_to_software(self) -> None:
+        target = FakeTarget(
+            memory_map=MemoryMap(
+                FlashRegion(start=0x1000, length=0x1000, blocksize=0x100, access="rwx")
+            ),
+            hw_available=0,
+        )
+        with self.assertRaisesRegex(
+            TargetControlError,
+            "Hardware breakpoint capacity exhausted.*No code-memory write was attempted",
+        ):
+            PyOCDSWDInterface().set_breakpoint(handle_for(target), 0x1234)
+        # The refusal comes before any install request, flush or raw memory access.
+        self.assertEqual(target.requested_types, [])
+        self.assertEqual(target.calls, [("find_breakpoint", 0x1234)])
 
     def test_successful_removal_canonicalizes_flushes_and_verifies_absence(self) -> None:
         target = FakeTarget(initially_realized=hardware_breakpoint())

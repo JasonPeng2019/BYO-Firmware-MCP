@@ -22,6 +22,7 @@ from typing import Any
 from unittest.mock import patch
 
 from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
+from pyocd_debug_mcp.flash_image import FlashResult, derive_flash_image
 from pyocd_debug_mcp.probe_inventory import registered_provider_ids
 
 
@@ -285,8 +286,10 @@ class DeterministicTargetBackend:
     def resume(self, handle: TargetSessionHandle) -> None:
         self.calls.append(("resume", handle.probe_uid))
 
-    def step(self, handle: TargetSessionHandle) -> None:
+    def step(self, handle: TargetSessionHandle) -> int:
         self.calls.append(("step", handle.probe_uid))
+        # A completed step reports the program counter it stopped at.
+        return 0x08000002
 
     def reset(self, handle: TargetSessionHandle) -> None:
         self.calls.append(("reset", handle.probe_uid))
@@ -297,9 +300,29 @@ class DeterministicTargetBackend:
     def release_reset(self, handle: TargetSessionHandle) -> None:
         self.calls.append(("release_reset", handle.probe_uid))
 
-    def flash(self, handle: TargetSessionHandle, firmware: Path, *, halt_after_reset: bool) -> str:
+    def check_flash_support(
+        self,
+        handle: TargetSessionHandle,
+        firmware: Path,
+        *,
+        base_address: int | None = None,
+        artifact_sha256: str | None = None,
+    ) -> None:
+        self.calls.append(("check_flash_support", handle.probe_uid, firmware, base_address))
+
+    def flash(
+        self,
+        handle: TargetSessionHandle,
+        firmware: Path,
+        *,
+        halt_after_reset: bool,
+        base_address: int | None = None,
+        artifact_sha256: str | None = None,
+    ) -> FlashResult:
         self.calls.append(("flash", handle.probe_uid, firmware, halt_after_reset))
-        return "halted"
+        # A deterministic target programs exactly the bytes the artifact addresses.
+        image = derive_flash_image(firmware, base_address=base_address)
+        return FlashResult.for_image(image, "halted")
 
     def recover(self, handle: TargetSessionHandle) -> None:
         self.calls.append(("recover", handle.probe_uid))
@@ -315,6 +338,48 @@ class DeterministicTargetBackend:
 
     def remove_breakpoint(self, handle: TargetSessionHandle, address: int) -> None:
         self.calls.append(("remove_breakpoint", handle.probe_uid, address))
+
+
+@contextlib.contextmanager
+def approved_setup_plan(server: Any, user: Any, target_tier: str) -> Generator[None, None, None]:
+    """Hold the approved setup plan while a fixture runs the setup phases directly.
+
+    Setup accepts the connection its final validation opens only when an active
+    setup plan owns it, as in a real run.
+    """
+
+    server.plan_engine.null_response("board_setup-plan")
+    server.plan_engine.submit(
+        "board_setup-plan",
+        {
+            "board_id": user.board_id,
+            "hypothesis": "The fixture's local evidence is sufficient for this setup tier.",
+            "strategy": "Run the setup phases once under the approved setup plan.",
+            "hypothesis_made": True,
+            "strategy_evaluated": True,
+            "expected_fail_return": "A typed setup stop and no committed policy.",
+            "expected_success_return": "The requested setup tier is committed.",
+            "max_calls": 1,
+            "max_calls_buffer": 0,
+            "action_parameters": {
+                "target_tier": target_tier,
+                "mode": "setup",
+                "connection_id": user.connection_id,
+                "display_name": user.display_name,
+                "mcu_part_number": user.mcu_part_number,
+                "requires_uart": user.requires_uart,
+                "serial_baudrate": None,
+                "serial_id": None,
+                "datasheet_path": user.datasheet_path,
+            },
+            "user_permission": "one-time",
+        },
+        session_id=None,
+    )
+    try:
+        yield
+    finally:
+        server.plan_engine.complete_paired_plan("board_setup", user.board_id, "fixture setup ended")
 
 
 def _content_text(value: Any) -> str:
