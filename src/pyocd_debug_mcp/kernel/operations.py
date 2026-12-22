@@ -559,13 +559,9 @@ def _flash_timeout_seconds(arguments: Mapping[str, object], *, raw: bool) -> flo
     if not isinstance(artifact, str):
         return FLASH_OPERATION_TIMEOUT_SECONDS
     try:
-        # Guarded flash names its artifact relative to the project, as its plan
-        # does; flash_raw's handler resolves against the working directory.
-        path = (
-            Path(artifact).expanduser().resolve(strict=True)
-            if raw
-            else resolve_project_path(artifact, strict=True)
-        )
+        # Both flash routes name a relative artifact against the project, exactly
+        # as their handlers resolve it.
+        path = resolve_project_path(artifact, strict=True)
         if not path.is_file() or (raw and path.stat().st_size > MAX_RAW_FLASH_ARTIFACT_BYTES):
             return FLASH_OPERATION_TIMEOUT_SECONDS
         base = arguments.get("base_address")

@@ -12,6 +12,7 @@ from typing import Any
 from pyocd_debug_mcp.capabilities.routing import TierRouter
 from pyocd_debug_mcp.flash_image import FlashResult, check_flash_request
 from pyocd_debug_mcp.kernel.operations import MAX_RAW_FLASH_ARTIFACT_BYTES, current_operation
+from pyocd_debug_mcp.project_paths import resolve_project_path
 from pyocd_debug_mcp.services.uart_exchange_schema import (
     MAX_UART_SECONDS,
     MAX_UART_TEXT_BYTES,
@@ -353,7 +354,9 @@ def build_raw_handlers(services: RawToolServices) -> dict[str, Callable[..., str
 
         def action() -> object:
             parsed_base = None if base_address is None else _integer(base_address, "base_address")
-            path = Path(artifact).expanduser().resolve(strict=True)
+            # A relative artifact names a file in the selected project, as an ELF
+            # path does for set_breakpoint; the installed server runs elsewhere.
+            path = resolve_project_path(artifact, strict=True)
             if not path.is_file() or path.stat().st_size > MAX_RAW_FLASH_ARTIFACT_BYTES:
                 raise ValueError("artifact must be a regular local file no larger than 64 MiB")
             try:

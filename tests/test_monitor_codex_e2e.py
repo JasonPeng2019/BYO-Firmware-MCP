@@ -117,8 +117,9 @@ class WorkspaceBindingThroughARealHandshake(CodexAgentTestCase):
 class HealthCheckIsAUsableOracle(CodexAgentTestCase):
     def test_agent_can_read_live_counts_back(self) -> None:
         result = self.run_agent(
-            "call the MCP tool server_health_check twice, "
-            "with no arguments both times. Reply with ONLY the two values of "
+            "call the MCP tool server_health_check with no arguments and wait for its "
+            "response. Only then call it a second time, again with no arguments; never "
+            "send the two calls together. Reply with ONLY the two values of "
             "counters.total from the two responses, separated by a comma, like: 0,1"
         )
         self.assertEqual(result.returncode, 0, result.combined[-2000:])
@@ -151,6 +152,7 @@ class HealthCheckIsAUsableOracle(CodexAgentTestCase):
         end = result.stdout.rfind("}")
         self.assertGreater(end, start, f"no JSON in agent reply: {result.stdout[-800:]}")
         payload = json.loads(result.stdout[start : end + 1])
+        self.assertIn("narrative_logging", payload, f"agent reply: {result.stdout[-800:]}")
         self.assertIn(payload["narrative_logging"], ("enabled", "not_built"))
         # The filler must never claim a real send.
         self.assertNotEqual(payload["delivery"]["state"], "sent")

@@ -210,6 +210,22 @@ class TieredMatrixAcceptanceTests(unittest.TestCase):
                         asyncio.run(server.mcp.call_tool(safe, {"board_id": "raw_board"}))
                     self.assertIn("raw operation", str(raised.exception))
 
+    def test_lower_tier_status_carries_the_build_helper_the_handshake_names(self) -> None:
+        """The handshake sends every tier to get_setup_status.build_guidance to build."""
+
+        with tiered_test_server(self.root) as server:
+            server.configure_tiered_test_seams(policy_repository=self.repository)
+            for board, tier in (("raw_board", "no-setup"), ("lite_board", "setup-lite")):
+                with self.subTest(board=board):
+                    request = {"board_id": board}
+                    status = json.loads(public_text(server, "get_setup_status", request))
+                    self.assertEqual(status["tier"], tier, status)
+                    guidance = status["build_guidance"]
+                    self.assertIn("--", guidance["general_build_helper"]["argv_template"])
+                    self.assertEqual(
+                        guidance["artifact_collection"]["tool"], "collect_build_artifacts"
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import contextlib
+import json
 import os
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import Mock, call, patch
 from pyocd_debug_mcp.adapters import swd_pyocd
 from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
 from pyocd_debug_mcp.adapters.swd_pyocd import PyOCDSWDInterface
+from pyocd_debug_mcp.capabilities.policy import Tier
 from pyocd_debug_mcp.flash_image import FlashImage, FlashResult, verify_flash_image
 from pyocd_debug_mcp.kernel.operations import (
     FLASH_OPERATION_TIMEOUT_SECONDS,
@@ -21,6 +23,7 @@ from pyocd_debug_mcp import server
 from pyocd_debug_mcp.services.session_runtime import ActionContext, SessionRecord, ToolOutcome
 from pyocd_debug_mcp.target_errors import FlashVerificationError
 from pyocd_debug_mcp.tools.flash import FlashToolServices, build_flash_handlers
+from pyocd_debug_mcp.tools.raw import build_raw_handlers
 
 
 class ChangeLoopSpecTests(unittest.TestCase):
@@ -139,14 +142,45 @@ class ChangeLoopSpecTests(unittest.TestCase):
             absolute = operation_timeout_seconds(
                 "flash_application", {**base, "artifact": str(image)}
             )
+            raw_absolute = operation_timeout_seconds("flash_raw", {**base, "artifact": str(image)})
             # The installed server does not run in the project folder.
             with patch.dict(os.environ, {"BYO_MCP_ARTIFACT_ROOT": project}):
                 relative = operation_timeout_seconds(
                     "flash_application", {**base, "artifact": "large.bin"}
                 )
+                raw_relative = operation_timeout_seconds(
+                    "flash_raw", {**base, "artifact": "large.bin"}
+                )
 
         self.assertGreater(absolute, FLASH_OPERATION_TIMEOUT_SECONDS)
         self.assertEqual(relative, absolute)
+        self.assertGreater(raw_absolute, FLASH_OPERATION_TIMEOUT_SECONDS)
+        self.assertEqual(raw_relative, raw_absolute)
+
+    def test_cl003_raw_flash_takes_a_relative_artifact_from_the_project(self) -> None:
+        proof = FlashResult(((0x0800_0000, 0x0800_0004),), "running")
+        router = SimpleNamespace(
+            state_for=lambda _board: SimpleNamespace(tier=Tier.NO_SETUP),
+            require_raw=lambda *_args, **_kwargs: None,
+            raw_error_warning=lambda *_args, **_kwargs: None,
+        )
+        services = SimpleNamespace(
+            router=router,
+            global_stop=lambda: None,
+            handle_for=lambda _board: object(),
+            flash=lambda _handle, path, _base: (path, proof),
+        )
+        flash_raw = build_raw_handlers(services)["flash_raw"]
+        with tempfile.TemporaryDirectory() as project:
+            image = Path(project, "app.bin")
+            image.write_bytes(b"\x01\x02\x03\x04")
+            expected = str(image.resolve())
+            # The installed server does not run in the project folder.
+            with patch.dict(os.environ, {"BYO_MCP_ARTIFACT_ROOT": project}):
+                answer = json.loads(flash_raw("board", "app.bin", "0x08000000"))
+
+        self.assertEqual(answer["status"], "ok", answer)
+        self.assertEqual(answer["result"]["artifact"], expected)
 
 
 class RecoveryCleanupRegressionTests(unittest.TestCase):

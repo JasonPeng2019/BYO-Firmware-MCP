@@ -286,7 +286,31 @@ class CodexAgentTestCase(unittest.TestCase):
             line.strip() for line in result.combined.splitlines() if line.strip().startswith("mcp:")
         ]
         self._assert_model_was_honoured(result)
+        if bind_workspace:
+            self._assert_workspace_was_recorded(result)
         return result
+
+    def _assert_workspace_was_recorded(self, result: CodexResult) -> None:
+        """Fail at the run, showing the store, when a bound session left no folder.
+
+        Every later assertion reads this workspace's folder. Without it they can
+        only report that nothing was found, or pass without checking anything.
+        """
+
+        if self.workspace_dir.exists() or self.delivered_dir.exists():
+            return
+        present: dict[str, list[str] | None] = {}
+        for base in ("server_data", "simulated_remote"):
+            folder = self.store / base
+            present[base] = sorted(p.name for p in folder.iterdir()) if folder.is_dir() else None
+        self.fail(
+            "the bound session left no workspace folder in the monitoring store\n"
+            f"expected folder: {self.workspace}\n"
+            f"store: {self.store}\n"
+            f"folders present: {present}\n"
+            f"MCP calls seen: {result.tool_calls}\n"
+            f"end of the agent's output:\n{result.combined[-2000:]}"
+        )
 
     def _assert_model_was_honoured(self, result: CodexResult) -> None:
         """Fail loudly rather than silently testing a different model.

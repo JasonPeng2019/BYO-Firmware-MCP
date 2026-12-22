@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -89,6 +90,35 @@ class JLinkOneSessionWorkerTests(unittest.TestCase):
             )
 
         self.assertIs(session.probe._link, original_link)
+        self.assertEqual(session.open_calls, 1)
+        interface.close(handle)
+        self.assertEqual(session.close_calls, 1)
+
+    def test_default_route_attaches_generically_when_catalogue_target_is_missing(self) -> None:
+        session = FakeSession()
+        interface = PyOCDSWDInterface()
+        attempted: list[object] = []
+
+        def choose_session(*, probe_uid: str | None, options: dict[str, object]) -> FakeSession:
+            attempted.append(options.get("target_override"))
+            if options.get("target_override") != "cortex_m":
+                # pyOCD takes the board's catalogue target, which is not installed.
+                raise swd_pyocd.TargetSupportError("Target type stm32l476rgtx not recognized.")
+            return session
+
+        with (
+            patch.dict(os.environ),
+            patch.object(interface, "_choose_session", side_effect=choose_session),
+            patch.object(swd_pyocd, "verified_pack_for_target", return_value=None),
+        ):
+            os.environ.pop("PYOCD_TARGET", None)
+            # A target the caller named is refused as before, never substituted.
+            with self.assertRaises(swd_pyocd.TargetSupportError):
+                interface.open(board=None, unique_id="probe-1", target="stm32l476rgtx")
+            handle = interface.open(board=None, unique_id="probe-1", target=None)
+
+        self.assertEqual(attempted, ["stm32l476rgtx", None, "cortex_m"])
+        self.assertEqual(handle.target_override, "cortex_m")
         self.assertEqual(session.open_calls, 1)
         interface.close(handle)
         self.assertEqual(session.close_calls, 1)

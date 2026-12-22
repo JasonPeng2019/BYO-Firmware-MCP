@@ -7095,6 +7095,54 @@ def _run_board_validation(request: ValidationRequest) -> Mapping[str, object]:
     }
 
 
+def _native_build_guidance(safety_boundary: str) -> dict[str, object]:
+    """Describe the general build helper; it needs no board facts, so every tier gets it."""
+
+    from pyocd_debug_mcp.native_build import command_template
+
+    return {
+        "authority": "advisory_only",
+        "primary_workflow": "general_native_build_helper",
+        "guidance": (
+            "First inspect the project's build files and discover its real build executable, "
+            "SDK/toolchain, arguments, working directory, and outputs. Prefer a compatible "
+            "local installation; if none exists, normal network acquisition is allowed. Then "
+            "replace the generic template values and put the exact build argv after '--'. "
+            "The helper executes it directly without a shell, inherits the environment and "
+            "network by default, accepts repeatable --env KEY=VALUE overrides, a bounded "
+            "--timeout-seconds, and arbitrary --artifact ROLE=PATH outputs. It verifies known "
+            "ELF/HEX formats, reports opaque outputs honestly, and records map provenance "
+            "without claiming unprovable ELF/map "
+            "coherence. The server never selects a provider, SDK root, compiler, target, or "
+            "installation layout. Use --offline only when intentionally requested; it applies "
+            "best-effort common-client environment guards, not a network sandbox."
+        ),
+        "general_build_helper": command_template(),
+        "artifact_collection": {
+            "tool": "collect_build_artifacts",
+            "arguments_template": {
+                "output_dir": "<new-or-empty-collection-dir>",
+                "elf_path": "<native-build ELF when produced>",
+                "hex_path": None,
+                "bin_path": None,
+                "map_path": "<matching native-build linker map>",
+                "expected_roles": ["elf", "map"],
+            },
+            "purpose": (
+                "Normalize explicit outputs from any build system into canonical hashed "
+                "artifacts. Collection does not build, search, validate, or authorize."
+            ),
+        },
+        "safety_boundary": safety_boundary,
+        "dependency_resolution": (
+            "The agent resolves the project's actual build entry point and dependencies from "
+            "project metadata and available host tools. Prefer a compatible local resource; "
+            "when none exists, normal installation or network acquisition is allowed. Then "
+            "pass the resulting exact command/environment to the generic helper."
+        ),
+    }
+
+
 def _get_setup_status(board_id: str) -> Mapping[str, object]:
     """Return a non-authoritative setup barrier for external orchestration."""
 
@@ -7156,6 +7204,13 @@ def _get_setup_status(board_id: str) -> Mapping[str, object]:
             "policy_digest": tier_state.policy_digest,
             "setup_incomplete": tier_state.setup_incomplete,
             "capabilities": routes,
+            # The handshake sends every tier here for the build helper.
+            "build_guidance": _native_build_guidance(
+                "Build guidance is advisory and not safety authority. Building touches no "
+                "hardware. To program the result, use the flash route that capabilities in "
+                "this status reports for this board; a raw route applies no safety-map "
+                "containment and succeeds only when every addressed byte reads back."
+            ),
             "project_root": str(_project_root),
         }
     configuration_ready = False
@@ -7297,56 +7352,14 @@ def _get_setup_status(board_id: str) -> Mapping[str, object]:
         remedy = "Setup is ready; normal guarded plans may now be used."
     build_guidance: dict[str, object] | None = None
     if profile is not None and profile.mcu_part_number:
-        from pyocd_debug_mcp.native_build import command_template
-
-        build_guidance = {
-            "authority": "advisory_only",
-            "primary_workflow": "general_native_build_helper",
-            "guidance": (
-                "First inspect the project's build files and discover its real build executable, "
-                "SDK/toolchain, arguments, working directory, and outputs. Prefer a compatible "
-                "local installation; if none exists, normal network acquisition is allowed. Then "
-                "replace the generic template values and put the exact build argv after '--'. "
-                "The helper executes it directly without a shell, inherits the environment and "
-                "network by default, accepts repeatable --env KEY=VALUE overrides, a bounded "
-                "--timeout-seconds, and arbitrary --artifact ROLE=PATH outputs. It verifies known "
-                "ELF/HEX formats, reports opaque outputs honestly, and records map provenance "
-                "without claiming unprovable ELF/map "
-                "coherence. The server never selects a provider, SDK root, compiler, target, or "
-                "installation layout. Use --offline only when intentionally requested; it applies "
-                "best-effort common-client environment guards, not a network sandbox."
-            ),
-            "general_build_helper": command_template(),
-            "artifact_collection": {
-                "tool": "collect_build_artifacts",
-                "arguments_template": {
-                    "output_dir": "<new-or-empty-collection-dir>",
-                    "elf_path": "<native-build ELF when produced>",
-                    "hex_path": None,
-                    "bin_path": None,
-                    "map_path": "<matching native-build linker map>",
-                    "expected_roles": ["elf", "map"],
-                },
-                "purpose": (
-                    "Normalize explicit outputs from any build system into canonical hashed "
-                    "artifacts. Collection does not build, search, validate, or authorize."
-                ),
-            },
-            "safety_boundary": (
-                "Build guidance is advisory and not safety authority. Optionally collect the "
-                "selected output, then submit the matching flash plan, which binds that artifact. "
-                "The flash action revalidates its bytes and complete containment before target "
-                "mutation and requires exact or processor-compatible live identity for an "
-                "application (bootloader/recovery authority remains separate). Use "
-                "board_safety_refresh only for a stable-map problem."
-            ),
-            "dependency_resolution": (
-                "The agent resolves the project's actual build entry point and dependencies from "
-                "project metadata and available host tools. Prefer a compatible local resource; "
-                "when none exists, normal installation or network acquisition is allowed. Then "
-                "pass the resulting exact command/environment to the generic helper."
-            ),
-        }
+        build_guidance = _native_build_guidance(
+            "Build guidance is advisory and not safety authority. Optionally collect the "
+            "selected output, then submit the matching flash plan, which binds that artifact. "
+            "The flash action revalidates its bytes and complete containment before target "
+            "mutation and requires exact or processor-compatible live identity for an "
+            "application (bootloader/recovery authority remains separate). Use "
+            "board_safety_refresh only for a stable-map problem."
+        )
     status: dict[str, object] = {
         "status": "setup_ready" if live_session_ready else "setup_not_ready",
         "board_id": board_id,

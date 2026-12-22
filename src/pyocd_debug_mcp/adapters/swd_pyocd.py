@@ -20,6 +20,7 @@ from typing import Any, cast
 from pyocd.core.exceptions import (  # type: ignore[import-untyped]
     CoreRegisterAccessError,
     ProbeError,
+    TargetSupportError,
     TransferError,
 )
 from pyocd.core.helpers import ConnectHelper  # type: ignore[import-untyped]
@@ -80,6 +81,7 @@ from pyocd_debug_mcp.timeouts import (
 )
 
 ROUTE_PYOCD_NATIVE = "pyocd-native"
+_GENERIC_TARGET = "cortex_m"
 _PACK_OBJECTS: dict[str, tuple[bytes, CmsisPack]] = {}
 _PACK_TARGET_LOCK = threading.RLock()
 _MISSING_TARGET = object()
@@ -823,7 +825,20 @@ class PyOCDSWDInterface(SWDInterface):
             options = dict(options or {})
             options["pack"] = [pack_object]
         with _pack_target_scope(pack_object, target_override, pdsc_device):
-            session = self._choose_session(probe_uid=probe_uid, options=options)
+            try:
+                session = self._choose_session(probe_uid=probe_uid, options=options)
+            except TargetSupportError:
+                if target_override is not None or pack_object is not None:
+                    raise
+                # No target was named, so pyOCD took the target type from the
+                # probe's board catalogue, and that type is not installed here.
+                # A named board must still connect by this default route: attach
+                # through the generic Cortex-M target, exactly as a probe with no
+                # catalogue entry does. That asserts no device identity and cannot
+                # program flash. A target the caller named is never substituted.
+                target_override = _GENERIC_TARGET
+                options = {**options, "target_override": target_override}
+                session = self._choose_session(probe_uid=probe_uid, options=options)
         if session is None:
             raise ProbeNotFoundError("No matching debug probe found.")
         try:
