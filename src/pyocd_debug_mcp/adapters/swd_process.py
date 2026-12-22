@@ -170,6 +170,7 @@ def _validate_result(operation: str, value: object, arguments: dict[str, Any] | 
             "route_used",
             "target_override",
             "runtime_token",
+            "catalogue_target",
         }
         if not isinstance(value, dict) or set(value) != required:
             raise ValueError("worker session metadata schema was invalid")
@@ -179,7 +180,7 @@ def _validate_result(operation: str, value: object, arguments: dict[str, Any] | 
         for key in {"route_used", "runtime_token"}:
             if not isinstance(value[key], str) or not value[key]:
                 raise ValueError(f"worker metadata field {key} was invalid")
-        for key in {"probe_uid", "live_part_number", "target_override"}:
+        for key in {"probe_uid", "live_part_number", "target_override", "catalogue_target"}:
             if value[key] is not None and not isinstance(value[key], str):
                 raise ValueError(f"worker metadata field {key} was invalid")
         return value

@@ -156,7 +156,7 @@ provider_worker.main()
             _validate_arguments,
         )
         from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
-        from pyocd_debug_mcp.adapters.swd_process import _board_record
+        from pyocd_debug_mcp.adapters.swd_process import _board_record, _validate_result
         from pyocd_debug_mcp.board_config import BoardConfig
         from pyocd_debug_mcp.flash_image import FlashResult
         from pyocd_debug_mcp.timeouts import default_server_timeout_config
@@ -260,6 +260,11 @@ provider_worker.main()
                 self.assertIs(opened, handle)
                 self.assertEqual(metadata["live_part_number"], "fake-part")
                 self.assertFalse(exit_after)
+                # The parent accepts exactly the session facts the worker sends,
+                # with or without a catalogue target that is not installed.
+                self.assertEqual(_validate_result(operation, metadata), metadata)
+                named = {**metadata, "catalogue_target": "stm32l476rgtx"}
+                self.assertEqual(_validate_result(operation, named), named)
 
         cases = {
             "get_state": ({}, "HALTED"),
