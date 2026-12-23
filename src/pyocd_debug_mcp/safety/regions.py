@@ -203,6 +203,34 @@ _ALLOWED_KINDS: Final[dict[ActionCategory, frozenset[RegionKind]]] = {
 }
 
 
+# The guarded call named to a client for each action; refusal advice only.
+_ACTION_CALLS: Final[dict[ActionCategory, str]] = {
+    ActionCategory.MEMORY_READ: "read_memory_address or read_memory_symbol",
+    ActionCategory.MEMORY_WRITE: "write_memory",
+    ActionCategory.REGISTER_WRITE: "register_write",
+    ActionCategory.FLASH_APPLICATION: "flash_application",
+    ActionCategory.FLASH_BOOTLOADER: "flash_bootloader",
+    ActionCategory.BREAKPOINT: "set_breakpoint",
+}
+
+
+def calls_fitting(kind: RegionKind) -> str:
+    """Name the guarded calls the decision table admits for one region kind.
+
+    The wording is derived from ``_ALLOWED_KINDS``, the table that decides, so
+    the advice in a refusal cannot name a call that the same table refuses.
+    """
+
+    fitting = [call for action, call in _ACTION_CALLS.items() if kind in _ALLOWED_KINDS[action]]
+    if not fitting:
+        return f"No guarded call applies to {kind.value}."
+    return f"Calls that fit {kind.value}: {'; '.join(fitting)}."
+
+
+def _span(requested: AddressRange) -> str:
+    return f"0x{requested.start:08X}-0x{requested.end - 1:08X}"
+
+
 def _covered(target: AddressRange, ranges: list[AddressRange]) -> bool:
     """Return whether the union of ranges fully covers target without a gap."""
 
@@ -265,6 +293,33 @@ class SafetyMap:
         most_specific = [kind for kind in covering_kinds if _SPECIFICITY[kind] == highest]
         return most_specific[0] if len(most_specific) == 1 else RegionKind.UNKNOWN
 
+    def _unmapped_note(self, action: ActionCategory, requested: AddressRange) -> str:
+        """Say why a range has no single region, without changing what is allowed."""
+
+        if any(region.address_range.overlaps(requested) for region in self._regions):
+            return (
+                "not wholly inside one region of this board's safety map: it crosses a "
+                "region boundary or lies where regions of different kinds overlap"
+            )
+        outside = "outside every region of this board's safety map"
+        peripheral_kinds = {
+            RegionKind.PERIPHERAL,
+            RegionKind.PERIPHERAL_READ_ONLY,
+            RegionKind.PERIPHERAL_WRITE_ONLY,
+        }
+        if action not in {ActionCategory.MEMORY_READ, ActionCategory.REGISTER_WRITE} or any(
+            region.kind in peripheral_kinds for region in self._regions
+        ):
+            return outside
+        # A map's peripheral regions come from the device description its profile
+        # was set up from. A description that lists only flash and RAM, such as a
+        # built-in target with no register description, leaves none.
+        return (
+            f"{outside}. This map has no peripheral region at all: the device "
+            "description this profile was set up from lists no peripheral registers, so "
+            "guarded peripheral reads and writes are not available with this profile"
+        )
+
     def _executable_contains(self, requested: AddressRange) -> bool:
         executable_ranges = [
             region.address_range
@@ -317,19 +372,23 @@ class SafetyMap:
                 return Refusal(
                     action,
                     "safety/unknown",
-                    "The complete request is not covered by one authoritative mapped region.",
+                    "The complete request is not covered by one authoritative mapped region: "
+                    f"{_span(requested)} is {self._unmapped_note(action, requested)}.",
                     requested,
                     classification,
-                    "Complete or refresh board safety setup before retrying.",
+                    "Choose an address inside one mapped region. A safety refresh re-derives "
+                    "the map from the same sources and adds a region only if those changed.",
                 )
             if classification not in _ALLOWED_KINDS[action]:
                 return Refusal(
                     action,
                     "safety/wrong-region-kind",
-                    f"{action.value} is unavailable in a {classification.value} region.",
+                    f"{action.value} is unavailable in a {classification.value} region: "
+                    f"{_span(requested)} is mapped as {classification.value}.",
                     requested,
                     classification,
-                    "Use the operation associated with the mapped region kind.",
+                    f"{calls_fitting(classification)} A safety refresh re-derives the "
+                    "same map unless its sources changed.",
                 )
             if action is ActionCategory.BREAKPOINT and not self._executable_contains(requested):
                 return Refusal(

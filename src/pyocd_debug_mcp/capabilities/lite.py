@@ -103,7 +103,14 @@ def lite_confirmation_form() -> dict[str, object]:
                             "start": address,
                             "end": address,
                             "readable": {"type": "boolean"},
-                            "writable": {"type": "boolean"},
+                            "writable": {
+                                "type": "boolean",
+                                "description": "True when this server may change the region: "
+                                "store to RAM, write a peripheral register, or program flash "
+                                "through flash_application or flash_bootloader. Flash is "
+                                "programmed through its controller and is still writable "
+                                "here; false makes the region read-only to this server.",
+                            },
                             "executable": {"type": "boolean"},
                             "source_pages": pages,
                             "source_note": note,
@@ -170,6 +177,7 @@ def lite_confirmation_form() -> dict[str, object]:
             "The example is schema-valid, not evidence about your board; replace every fact using the supplied official datasheet.",
             "Provide only known regions, with start < end and literal boolean permissions. Whitespace-only names/notes are invalid.",
             "Unknown geometry stays omitted; at least one confirmed region is required. Null flash target and recovery disable those capabilities.",
+            "For application flash that flash_application should program, enter kind application_flash with readable, writable and executable all true, and give flash.backend_target and its erase_sectors. writable=false refuses contained flash for that region.",
             "Evidence is source_pages (positive PDF page numbers) and source_note on every region and non-null recovery; do not add a top-level evidence field.",
         ],
     }

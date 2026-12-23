@@ -134,6 +134,98 @@ provider_worker.main()
         self.assertIsNotNone(client._process.returncode)
         self.assertIsNone(client._marker)
 
+    def test_actual_worker_keeps_the_session_after_an_unknown_register_name(self) -> None:
+        from pyocd_debug_mcp.adapters.swd_process import _WorkerClient
+        from pyocd_debug_mcp.target_errors import TargetConnectionError, TargetInputError
+        from pyocd_debug_mcp.timeouts import default_server_timeout_config
+
+        # The actual worker loop, parent protocol and pyOCD adapter. Only the
+        # probe is simulated: its core holds pyOCD's own register table and uses
+        # pyOCD's own lookup, so an unknown name raises what a real core raises.
+        script = """
+from pyocd.core import exceptions
+from pyocd.core.core_registers import CoreRegistersIndex
+from pyocd.coresight.cortex_m_core_registers import CoreRegisterGroups, CortexMCoreRegisterInfo
+from pyocd_debug_mcp.adapters import provider_worker, swd_pyocd
+from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
+
+class SimulatedCore:
+    part_number = "simulated-core"
+
+    def __init__(self):
+        self.core_registers = CoreRegistersIndex()
+        self.core_registers.add_group(CoreRegisterGroups.M_PROFILE_COMMON)
+        self.values = {"r0": 0x11}
+
+    def read_core_register(self, name):
+        info = CortexMCoreRegisterInfo.get(name)
+        if info.name == "r1":
+            raise exceptions.TransferError("simulated probe transfer fault")
+        return self.values.get(info.name, 0)
+
+    def write_core_register(self, name, value):
+        self.values[CortexMCoreRegisterInfo.get(name).name] = value
+
+class SimulatedSession:
+    def __init__(self):
+        self.target = SimulatedCore()
+        self.board = None
+        self.probe = None
+
+    def close(self):
+        pass
+
+def open_simulated(self, **_arguments):
+    return TargetSessionHandle(SimulatedSession(), None, "simulated-probe", "simulated", None)
+
+swd_pyocd.PyOCDSWDInterface.open = open_simulated
+provider_worker.main()
+"""
+        client = _WorkerClient(
+            worker_argv=[sys.executable, "-B", "-c", script],
+            deadline=time.monotonic() + 60,
+        )
+        try:
+            opened = client.call(
+                "open",
+                {
+                    "board": None,
+                    "unique_id": "simulated-probe",
+                    "target": None,
+                    "server_timeouts": default_server_timeout_config().to_record(),
+                    "protocol": None,
+                    "connect_mode": None,
+                    "pack_path": None,
+                    "pack_sha256": None,
+                    "pdsc_device": None,
+                    "frequency_hz": None,
+                },
+                timeout=60,
+            )
+            self.assertEqual(opened["live_part_number"], "simulated-core")
+            unknown = r"Unknown CPU register name 'banana'.*Supported names: .*\bpc\b"
+            for operation, arguments in (
+                ("read_core_register", {"name": "banana"}),
+                ("write_core_register", {"name": "banana", "value": 1}),
+            ):
+                with self.subTest(operation=operation):
+                    with self.assertRaisesRegex(TargetInputError, unknown) as refused:
+                        client.call(operation, arguments, timeout=10)
+                    self.assertNotIsInstance(refused.exception, TargetConnectionError)
+                    # The same worker and session still answer.
+                    self.assertEqual(
+                        client.call("read_core_register", {"name": "r0"}, timeout=10), 0x11
+                    )
+            self.assertIsNone(client._process.returncode)
+            client.call("write_core_register", {"name": "R0", "value": 0x22}, timeout=10)
+            self.assertEqual(client.call("read_core_register", {"name": "r0"}, timeout=10), 0x22)
+            # A real backend failure on a known register keeps its meaning.
+            with self.assertRaisesRegex(TargetConnectionError, "simulated probe transfer fault"):
+                client.call("read_core_register", {"name": "r1"}, timeout=10)
+        finally:
+            client.close()
+        self.assertTrue(client._cleanup_confirmed)
+
     def test_faulted_worker_does_not_interrupt_a_healthy_worker(self) -> None:
         from pyocd_debug_mcp.target_errors import TargetConnectionError
 

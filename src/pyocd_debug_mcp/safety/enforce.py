@@ -27,7 +27,9 @@ from pyocd_debug_mcp.safety.regions import (
     AddressRange,
     Allowed,
     Refusal,
+    RegionKind,
     SafetyMap,
+    calls_fitting,
 )
 
 
@@ -38,6 +40,22 @@ class SafetyPolicyError(RuntimeError):
         self.code = code
         self.remedy = remedy
         super().__init__(f"{message} Required remedy: {' then '.join(remedy)}.")
+
+
+def refusal_error(result: Refusal, *, message: str | None = None) -> SafetyPolicyError:
+    """Report one map refusal with the advice that belongs to it.
+
+    The map was present and valid when it refused, so a safety refresh would
+    replay the same reviewed sources and give the same answer. Refresh is named
+    only by the errors raised when the map itself is missing, invalid or stale.
+    This changes what a refusal says, never what is refused.
+    """
+
+    return SafetyPolicyError(
+        result.code,
+        message or result.reason,
+        remedy=(result.remedy.rstrip("."),),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,11 +99,7 @@ class SafetyPolicy:
     ) -> Allowed:
         result = self.load(board_id).safety_map.check(action, (requested,))
         if isinstance(result, Refusal):
-            raise SafetyPolicyError(
-                result.code,
-                result.reason,
-                remedy=("board_safety_refresh",),
-            )
+            raise refusal_error(result)
         return result
 
     def check_memory_write(self, board_id: str, address: int, width_bits: int) -> Allowed:
@@ -99,12 +113,10 @@ class SafetyPolicy:
         requested = AddressRange.from_start_size(address, size_bytes)
         result = self.load(board_id).safety_map.check(ActionCategory.MEMORY_READ, (requested,))
         if isinstance(result, Refusal):
-            remedy = ("board_safety_refresh",)
-            raise SafetyPolicyError(
-                result.code,
-                f"Memory-read range {requested.to_document()} has region kind "
+            raise refusal_error(
+                result,
+                message=f"Memory-read range {requested.to_document()} has region kind "
                 f"'{result.classification.value}': {result.reason}",
-                remedy=remedy,
             )
         return result
 
@@ -162,10 +174,23 @@ class SafetyPolicy:
                     "erase/program. A safety refresh cannot create this allocation.",
                     remedy=("flash_application-plan", "flash_application"),
                 )
+            # The map is current; what is wrong is the address. Say what it is
+            # instead of prescribing a refresh that would repeat unchanged.
+            kind = partition_result.classification
+            where = (
+                "not inside one mapped region"
+                if kind is RegionKind.UNKNOWN
+                else f"mapped as {kind.value}. {calls_fitting(kind)[:-1]}"
+            )
             raise SafetyPolicyError(
                 "safety/breakpoint-outside-partition",
-                "The breakpoint is outside every reviewed executable deployment partition.",
-                remedy=("board_safety_refresh",),
+                "The breakpoint is outside every reviewed executable deployment partition: "
+                f"0x{address:08X} is {where}. A breakpoint needs a code address in the "
+                "deployed application or bootloader flash.",
+                remedy=(
+                    "choose a function symbol or code address of the deployed build; a "
+                    "safety refresh re-derives the same map unless its sources changed",
+                ),
             )
         evidence = self._extract_runtime_evidence(BuildRole.APPLICATION, elf_path)
         executable = tuple(

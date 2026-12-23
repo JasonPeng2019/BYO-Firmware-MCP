@@ -97,7 +97,11 @@ class FinalRegeneratedMap(unittest.TestCase):
                         "text": str(refusal),
                     }
                     self.assertEqual(refusal.code, "safety/prohibited")
-                    self.assertEqual(refusal.remedy, ("board_safety_refresh",))
+                    # The map itself refuses this region, so the advice is the map's own.
+                    self.assertEqual(
+                        refusal.remedy,
+                        ("Choose an operation that does not touch prohibited memory",),
+                    )
                     self.assertEqual(self.fixture.backend.calls, [])
                     response = self.fixture.invoke(
                         "register_write", {"address": address, "mask": 0xFFFFFFFF, "value": 0}
@@ -133,6 +137,28 @@ class FinalRegeneratedMap(unittest.TestCase):
             )
         finally:
             self.observe("ordinary-GPIO-control", response)
+
+    @full_fixture.fresh_full_project
+    def test_regenerated_map_refusals_name_what_fits_instead_of_a_refresh(self):
+        # Fixed to the same STM32L476 pack: its RAM, and a gap no region covers.
+        # A refresh would replay the same map, so neither refusal may name one.
+        for label, address, advice in (
+            ("ram", 0x20000000, "write_memory"),
+            ("unmapped", 0x60000000, "Choose an address inside one mapped region"),
+        ):
+            with self.subTest(case=label):
+                self.fixture.backend.calls.clear()
+                response = None
+                try:
+                    response = self.fixture.invoke(
+                        "register_write", {"address": address, "mask": 0xFFFFFFFF, "value": 0}
+                    )
+                    self.assertIn(advice, response)
+                    self.assertNotIn("board_safety_refresh", response)
+                    self.assertNotIn("mapped peripheral write allowed", response)
+                    self.assertEqual(self.fixture.backend.calls, [])
+                finally:
+                    self.observe("advice-" + label, response)
 
 
 if __name__ == "__main__":

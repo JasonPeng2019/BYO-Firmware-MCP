@@ -32,6 +32,8 @@ def build_session_handlers(services: SessionToolServices) -> dict[str, Callable[
         probe_uid must match one visible probe (full or unambiguous partial UID);
         the string "null" is invalid. target overrides alone do not select a probe
         or prove exact silicon/package identity. Setup-lite/full use their profile.
+        Connecting halts the core unless the profile's connect mode is attach; the
+        reply says so. Call resume, or reset_and_run, to let the firmware run again.
 
         device_pack is only for a no-setup board whose connect result or flash refusal
         says the exact target that its probe's board catalogue names is not installed.

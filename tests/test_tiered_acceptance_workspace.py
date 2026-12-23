@@ -180,7 +180,10 @@ class NrfPublicRegeneratedMapControls(unittest.TestCase):
                         )
                     refusal = caught.exception
                     self.assertEqual(refusal.code, "safety/prohibited")
-                    self.assertEqual(refusal.remedy, ("board_safety_refresh",))
+                    self.assertEqual(
+                        refusal.remedy,
+                        ("Choose an operation that does not touch prohibited memory",),
+                    )
                     details["policy_refusal"] = {
                         "code": refusal.code,
                         "remedy": refusal.remedy,
@@ -216,7 +219,9 @@ class NrfPublicRegeneratedMapControls(unittest.TestCase):
                                 fixture.board_id, ActionCategory.MEMORY_READ, requested
                             )
                         self.assertEqual(read_caught.exception.code, "safety/wrong-region-kind")
-                        self.assertEqual(read_caught.exception.remedy, ("board_safety_refresh",))
+                        self.assertEqual(
+                            read_caught.exception.remedy, ("Choose a readable mapped region",)
+                        )
                         read_parameters = {"address": row.start, "width": 32, "length": None}
                         details["read_plan"] = self.plan("read_memory_address", read_parameters)
                         read_response = self.invoke("read_memory_address", read_parameters)

@@ -264,7 +264,7 @@ from pyocd_debug_mcp.setup_flow.validate import (
     ValidationRequest,
     ValidationSerial,
 )
-from pyocd_debug_mcp.safety.enforce import SafetyPolicy, SafetyPolicyError
+from pyocd_debug_mcp.safety.enforce import SafetyPolicy, SafetyPolicyError, refusal_error
 from pyocd_debug_mcp.safety.linker import BuildRole
 from pyocd_debug_mcp.safety.map_build import (
     GenericMapIdentity,
@@ -768,7 +768,7 @@ def _check_active_snapshot_range(board_id: str, action: ActionCategory, requeste
             remedy=("board_safety_refresh",),
         ) from exc
     if isinstance(result, Refusal):
-        raise SafetyPolicyError(result.code, result.reason, remedy=("board_safety_refresh",))
+        raise refusal_error(result)
     return result
 
 
@@ -909,6 +909,38 @@ def _active_lite_recovery_policy(board_id: str) -> LiteRecoveryPolicy | None:
     )
 
 
+# The permission a confirmed lite region must carry for each action. Used only
+# to word a refusal; the decision is the expression inside _check_lite_range.
+_LITE_NEEDED_PERMISSION: dict[ActionCategory, str] = {
+    ActionCategory.MEMORY_READ: "readable",
+    ActionCategory.MEMORY_WRITE: "writable",
+    ActionCategory.REGISTER_WRITE: "writable",
+    ActionCategory.FLASH_APPLICATION: "writable",
+    ActionCategory.FLASH_BOOTLOADER: "writable",
+    ActionCategory.BREAKPOINT: "executable",
+}
+
+
+def _lite_refusal_note(action: ActionCategory, blocker: Mapping[str, object] | None) -> str:
+    """Say which confirmed region stopped a lite request and how to correct it."""
+
+    if blocker is None:
+        return "no confirmed region contains the whole range"
+    name = str(blocker.get("name") or "unnamed")
+    kind = str(blocker.get("kind"))
+    needed = _LITE_NEEDED_PERMISSION[action]
+    if blocker.get(needed) is not True:
+        plain = {"readable": "not readable", "writable": "read-only", "executable": "not code"}
+        return (
+            f"the confirmed region '{name}' ({kind}) was entered in setup with "
+            f"{needed}=false, so this map treats it as {plain[needed]}. If the datasheet "
+            f"supports it, run board_setup again and confirm that region with {needed}=true; "
+            "flash that flash_application or flash_bootloader should program must be "
+            "confirmed with writable=true"
+        )
+    return f"the confirmed region '{name}' is {kind}, which {action.value} does not apply to"
+
+
 def _check_lite_range(board_id: str, action: ActionCategory, requested: AddressRange) -> RegionKind:
     """Enforce only confirmed, persisted lite classifications; unknown stays denied."""
 
@@ -924,6 +956,7 @@ def _check_lite_range(board_id: str, action: ActionCategory, requested: AddressR
     containing_kinds: set[RegionKind] = set()
     denied = False
     write_only = False
+    blocker: Mapping[str, object] | None = None
     try:
         for raw in rows:
             if not isinstance(raw, Mapping):
@@ -983,6 +1016,8 @@ def _check_lite_range(board_id: str, action: ActionCategory, requested: AddressR
             # byte of a larger request. A later permissive row cannot undo it.
             if not allowed:
                 denied = True
+                if blocker is None:
+                    blocker = raw
             elif region.contains(requested):
                 containing_kinds.add(kind)
             if action is ActionCategory.REGISTER_WRITE and (
@@ -1001,7 +1036,8 @@ def _check_lite_range(board_id: str, action: ActionCategory, requested: AddressR
         return min(containing_kinds, key=lambda kind: kind.value)
     raise SafetyPolicyError(
         "safety/lite-containment-refused",
-        f"The requested {action.value} range is not fully confirmed by this setup-lite map.",
+        f"The requested {action.value} range is not fully confirmed by this setup-lite map: "
+        f"{_lite_refusal_note(action, blocker)}.",
         remedy=("use_raw_operation", "board_setup"),
     )
 
@@ -2304,6 +2340,13 @@ def _connect_impl(
             f"{metadata.probe_uid or '(unknown)'} via {metadata.route_used}.{suffix} "
             f"session_id={runtime_session.session_id}"
         )
+        # The backend halts the core on attach unless the profile asks for attach mode.
+        if ((board.debug_connect_mode if board else None) or "halt") != "attach":
+            result = (
+                f"{result}\nThe core is now halted: connecting stops the running firmware, "
+                "so it does no work and prints nothing until you call resume (or "
+                "reset_and_run to restart it). get_state shows the current state."
+            )
         target_note: str | None = None
         if metadata.catalogue_target is not None:
             target_note = (
@@ -2351,6 +2394,8 @@ def connect(
     device_pack is a CMSIS device pack file for the exact target the probe's board
     catalogue names when that target is not installed; it is never combined with
     target. Setup-lite/full use their saved profile and accept no override.
+    Connecting halts the core unless the profile's connect mode is attach; the reply
+    says so. Call resume, or reset_and_run, to let the firmware run again.
     """
 
     state = _tier_router.state_for(board_id)

@@ -212,10 +212,14 @@ after which connect again.
 `write_cpu_register_raw` and `set_execution_state_raw` accept non-negative
 integers (including numeric strings such as `"0x1234"`); register widths remain
 backend-defined. A negative value such as `"-1"` returns `status: "error"` with
-`code: "input/invalid-argument"` before a register write. The healthy session
-remains usable: correct the value or issue a valid read immediately. Worker
-argument validation uses the nonfatal `target_input` category; actual provider
-or transport loss still requires reconnecting and validating.
+`code: "input/invalid-argument"` before a register write. A register name the
+connected core does not have, such as a typing mistake, is the same kind of
+input error for reading and for writing: the message lists the supported names
+and nothing is sent to the core. The healthy session remains usable: correct
+the value or name, or issue a valid read immediately. Worker argument
+validation and the register-name check use the nonfatal `target_input`
+category; actual provider or transport loss still requires reconnecting and
+validating.
 
 ## Setup, research, and validation
 
@@ -616,6 +620,16 @@ deploy the current build once through `flash_application-plan` and
 cannot create an application allocation. Ordinary refresh only re-derives existing
 authority; intentional user-bootloader admission follows the separate documented
 evidence contract above.
+
+A guarded address request that the map refuses says what the address is. An
+address outside every region, a breakpoint on data and a register write aimed at
+RAM are answered with the address range, the kind of region it is in, and the
+guarded calls that fit that kind. These refusals do not name
+`board_safety_refresh`: refresh is advised only when the map itself is missing,
+invalid or out of date. A full profile set up from a built-in target whose device
+description lists only flash and RAM has no peripheral regions, so its guarded
+peripheral reads and writes are refused and the refusal says so; nothing that was
+refused before is allowed by this wording.
 
 Both `set_breakpoint` and `set_breakpoint_raw` request hardware explicitly for
 flash/code outside positively identified writable RAM, including unknown memory

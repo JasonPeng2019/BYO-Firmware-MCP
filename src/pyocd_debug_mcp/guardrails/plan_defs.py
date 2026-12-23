@@ -1074,6 +1074,7 @@ _GUIDANCE: Final = MappingProxyType(
                 "baudrate": None,
                 "port": None,
                 "reset_on_open": False,
+                "on_exit": None,
             },
         ),
         "serial_exchange": _PromptGuidance(
@@ -1151,6 +1152,7 @@ _GUIDANCE: Final = MappingProxyType(
                 "port": None,
                 "append_newline": True,
                 "timeout_seconds": 1.0,
+                "on_exit": None,
             },
         ),
     }

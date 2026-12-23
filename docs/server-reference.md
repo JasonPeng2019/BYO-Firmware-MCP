@@ -961,7 +961,7 @@ one-way allocation history might be unrecoverable.
 
 | Tool | Inputs | Exact effect | Authority consequence |
 | --- | --- | --- | --- |
-| `connect` | `board_id` | opens profile-derived managed target session | no gate merely from connection |
+| `connect` | `board_id` | opens profile-derived managed target session; halts the core unless the profile's connect mode is `attach`, and the reply says so and names `resume` | no gate merely from connection |
 | `disconnect` | `board_id` | closes named target/UART resources only | clears named proof/gate |
 | `get_board_info` | `board_id` | returns active profile/routing facts | read-only |
 | `get_state` | `board_id` | queries observable core run state | read-only |

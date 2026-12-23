@@ -283,7 +283,8 @@ def build_raw_handlers(services: RawToolServices) -> dict[str, Callable[..., str
     def write_cpu_register_raw(board_id: str, name: str, value: int | str) -> str:
         """Write a non-negative value to a backend-supported CPU register.
 
-        Negative values return an input error and preserve the live session.
+        A negative value, or a register name this core does not have, returns an
+        input error that lists the supported names and preserves the live session.
         Register width is determined by the backend.
         """
 
@@ -306,7 +307,8 @@ def build_raw_handlers(services: RawToolServices) -> dict[str, Callable[..., str
     def set_execution_state_raw(board_id: str, name: str, value: int | str) -> str:
         """Set a non-negative raw execution-state value with backend-defined width.
 
-        Negative values return an input error and preserve the live session.
+        A negative value, or a register name this core does not have, returns an
+        input error that lists the supported names and preserves the live session.
         """
 
         return execute(
@@ -469,7 +471,13 @@ def build_raw_handlers(services: RawToolServices) -> dict[str, Callable[..., str
         ready_probe_delay_seconds: float = 0.0,
         clear_input: bool = False,
     ) -> str:
-        """Run a bounded explicit raw serial exchange without a profile or map."""
+        """Run a bounded explicit raw serial exchange without a profile or map.
+
+        steps is a list of 1 to 16 objects, each with exactly three text fields:
+        text (what to send), expected_text (the reply to wait for) and line_ending
+        (none, lf, cr or crlf, appended to text). Steps run in order on one port
+        open. A malformed request returns an input error before the port opens.
+        """
 
         def action() -> object:
             parameters = {
@@ -491,7 +499,7 @@ def build_raw_handlers(services: RawToolServices) -> dict[str, Callable[..., str
                 max_text_bytes=MAX_UART_TEXT_BYTES,
             )
             if schema_error is not None:
-                raise ValueError(schema_error)
+                raise TargetInputError(schema_error)
             endings = {"none": "", "lf": "\n", "cr": "\r", "crlf": "\r\n"}
             validated_steps: list[tuple[bytes, str]] = []
             for row in steps:

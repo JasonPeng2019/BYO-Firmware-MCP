@@ -23,6 +23,8 @@ def build_code_analysis_handlers(
     def get_code_analysis_status() -> str:
         """Show clangd executable/version, selected database, problems and session/index limits.
 
+        Also the place for the runtime's per-file identity lists (expected_identity,
+        observed_identity): ordinary query answers leave them out and failures keep them.
         Start here for setup/debugging. Works without any board or setup. No arguments;
         analysis reads saved files only; unsaved editor buffers are outside this scope.
         does not start indexing. Export/select compile_commands.json and configure

@@ -493,7 +493,10 @@ class BoardValidator:
             status = "validation_passed"
             code = "validation/passed"
             message = (
-                "Live silicon identity and the current safety map were validated. "
+                f"Validation passed. Identity check made: the {identity_label} read at "
+                f"0x{identity_address:08X} matched the profile under mask "
+                f"0x{identity_mask:0{digits}X}. It establishes what that value "
+                "distinguishes and no more. The current safety map was validated. "
                 "UART readiness is reported separately by get_setup_status."
             )
         except OperationCancelledError:

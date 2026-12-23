@@ -1183,7 +1183,28 @@ class PyOCDSWDInterface(SWDInterface):
         except Exception as exc:  # noqa: BLE001 - preserve backend context
             raise _typed_backend_error(exc) from exc
 
+    def _require_known_core_register(self, handle: TargetSessionHandle, name: str) -> None:
+        """Refuse a register name this core does not have, before any backend access.
+
+        pyOCD answers an unknown name with a bare ``KeyError``. Left to the
+        generic backend mapping that reads as a lost connection and ends the
+        live session over a typing mistake. The name is an argument, so it is
+        checked here against the connected core's own register list; a failure
+        to read that list is still a connection failure.
+        """
+
+        if not isinstance(name, str):
+            return
+        supported = self.supported_core_registers(handle)
+        # pyOCD looks a name up by its lower-case form.
+        if name.lower() not in supported:
+            raise TargetInputError(
+                f"Unknown CPU register name {name!r} for this core. "
+                f"Supported names: {', '.join(supported)}."
+            )
+
     def read_core_register(self, handle: TargetSessionHandle, name: str) -> int:
+        self._require_known_core_register(handle, name)
         try:
             with _backend_stdout_to_stderr():
                 return cast(int, handle.session.target.read_core_register(name))
@@ -1191,6 +1212,7 @@ class PyOCDSWDInterface(SWDInterface):
             raise _typed_backend_error(exc) from exc
 
     def write_core_register(self, handle: TargetSessionHandle, name: str, value: int) -> None:
+        self._require_known_core_register(handle, name)
         try:
             with _backend_stdout_to_stderr():
                 handle.session.target.write_core_register(name, value)

@@ -864,6 +864,11 @@ class CodeAnalysisService:
                 )
             remaining(deadline, cancellation)
             result["warnings"].extend(INDEX_LIMITATIONS)
+            # An ordinary answer keeps the runtime's manifest and executable
+            # digests. The per-file identity lists are tens of kilobytes; they
+            # stay on get_code_analysis_status and on every failure reply.
+            for key in ("expected_identity", "observed_identity"):
+                result["data"].pop(key, None)
             return result
         except ClangdFailure as exc:
             failure = exc

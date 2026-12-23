@@ -71,6 +71,7 @@ jobs:
             echo "BYO_WINDOWS_REGRESSION_EVIDENCE=$RUNNER_TEMP/windows-analysis-regressions"
             echo "BYO_WINDOWS_ACCEPTANCE_EVIDENCE=$RUNNER_TEMP/windows-analysis-acceptance"
             echo "BYO_FR15_CASE_EVIDENCE=$RUNNER_TEMP/fr15-nrf-controls"
+            echo "BYO_SAFETY_REGRESSION_EVIDENCE=$RUNNER_TEMP/safety-regressions"
           } >> "$GITHUB_ENV"
 
       - name: Install uv
@@ -145,6 +146,39 @@ jobs:
           tests/test_final_policy_fingerprint_migration.py
           --junitxml="$RUNNER_TEMP/protection-contracts.xml"
 
+      # The same selection the Installer bundle build runs under this name, so
+      # a server safety fault shows here before the Installer build. Keep the two
+      # lists the same.
+      - name: Retained protection, ownership, recovery and privacy regressions
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          export BYO_FINAL_CASE_EVIDENCE="$BYO_SAFETY_REGRESSION_EVIDENCE/public-cases"
+          export VI11_RECORD_EVIDENCE="$BYO_SAFETY_REGRESSION_EVIDENCE/full-records"
+          uv run --no-sync python -m pytest -o addopts= -m "not live" -q \
+          tests/test_lite_protective_overlaps.py \
+          tests/test_lite_application_flash.py \
+          tests/test_vi02_operation_resource_ownership.py \
+          tests/test_vi02a_async_queue_deadline.py \
+          tests/test_final_supported_batch_cancellation.py \
+          tests/test_vi03_fresh_recovery_grant.py \
+          tests/test_serial_resolver_identity.py \
+          tests/test_vi06_uart_ownership.py \
+          tests/test_vi07_uart_provenance.py \
+          tests/test_vi08_attachment_cache_refusal.py \
+          tests/test_vi09_selector_chain.py \
+          tests/test_duplicate_elf_symbols.py \
+          tests/test_monitor_trail_identity.py \
+          tests/test_monitor_thrash_block.py::BlockDiagnostics \
+          tests/test_final_posix_startup.py \
+          tests/test_final_regenerated_map.py \
+          tests/test_swd_process_isolation.py \
+          tests/test_discovery_hook_process.py \
+          tests/test_process_cleanup.py \
+          tests/test_code_analysis_posix_ownership.py \
+          tests/test_process_callers.py \
+          tests/test_process_release_identity.py \
+          --junitxml="$BYO_SAFETY_REGRESSION_EVIDENCE/safety-regressions.xml"
+
       - name: Build server wheel and source distribution
         id: source-package
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
@@ -203,6 +237,7 @@ jobs:
             ${{ runner.temp }}/swd-isolation.xml
             ${{ runner.temp }}/setup-lite.xml
             ${{ runner.temp }}/protection-contracts.xml
+            ${{ env.BYO_SAFETY_REGRESSION_EVIDENCE }}/
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 90

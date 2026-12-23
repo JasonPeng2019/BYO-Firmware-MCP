@@ -247,7 +247,7 @@ def build_discovery_handlers(
         document: dict[str, Any] = {
             "status": "discovery_hook_contract",
             "kind": normalized,
-            "agent_prompt": _contract_prompt(normalized, platform),
+            "agent_prompt": _contract_prompt(normalized, platform, has_retry=ticket is not None),
             "hook_root": str(services.hook_root()),
             "manifest_filename": discovery_hooks.MANIFEST_FILENAME,
             "operating_system": platform,
@@ -482,13 +482,19 @@ _UNIQUE_ID_GUIDANCE = {
 }
 
 
-def _contract_prompt(kind: str, platform: str) -> str:
+def _contract_prompt(kind: str, platform: str, *, has_retry: bool) -> str:
     subject = "debug probe" if kind == "probe" else "serial port"
+    refresh = (
+        f"{REFRESH_TOOL} with the retry_id from this response"
+        if has_retry
+        else f"{REFRESH_TOOL} with no retry_id (this response carries none, because it "
+        "was not requested for a failed call)"
+    )
     return (
         f"Write a local discovery hook that names the {subject} this machine cannot "
         "enumerate natively. Create the hook file and the manifest yourself under "
         "hook_root, following manifest_schema and output_schema exactly, then call "
-        f"{REFRESH_TOOL} with the retry_id from this response. Ask the user only for "
+        f"{refresh}. Ask the user only for "
         "facts you cannot determine yourself: which vendor tool can see the device, and "
         "where it is installed. Tell the user in ordinary language that you are adding a "
         "local helper so the server can see their hardware; do not show them this JSON, "
