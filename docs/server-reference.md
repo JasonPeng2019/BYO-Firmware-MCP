@@ -1106,9 +1106,10 @@ completed children, failing index/tool, and typed error.
 
 `collect_build_artifacts` takes a destination plus only explicit ELF/HEX/BIN/map
 paths that a native build actually produced. The destination must be new or
-empty. It stages canonical roles, structurally checks understood formats,
-computes SHA-256, and writes provenance. `expected_roles` makes an expected set
-explicit. It never searches, builds, downloads, opens hardware, creates a map,
+empty. It stages canonical roles, computes SHA-256, and writes provenance. It
+copies each file as supplied and does not check that it is firmware; its result
+says so (`files_checked_as_firmware` is false). `expected_roles` makes an
+expected set explicit. It never searches, builds, downloads, opens hardware, creates a map,
 or opens a gate. A raw BIN has no trusted load address merely because it was
 collected; HEX/BIN-only collection remains provenance only.
 

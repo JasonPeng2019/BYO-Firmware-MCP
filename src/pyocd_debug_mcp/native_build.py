@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Mapping, Sequence, TypedDict, cast
 
 from pyocd_debug_mcp.kernel.processes import run_owned
+from pyocd_debug_mcp.project_paths import refuse_runtime_destination
 
 
 BUILD_TIMEOUT_SECONDS = 1800.0
@@ -55,6 +56,13 @@ def _validate_paths(
         raise RuntimeError(f"Project directory does not exist: {project_dir}")
     if build_dir == Path(build_dir.anchor):
         raise RuntimeError("Build directory must be a dedicated non-root directory.")
+    try:
+        # The helper creates this folder, and the installed runtime is immutable.
+        refuse_runtime_destination(build_dir)
+    except ValueError as exc:
+        raise RuntimeError(
+            "Build directory must not be inside the BYO runtime; use a folder in the project."
+        ) from exc
     if build_dir.exists() and not build_dir.is_dir():
         raise RuntimeError(f"Build path exists but is not a directory: {build_dir}")
     if require_fresh_build and build_dir.exists() and any(build_dir.iterdir()):

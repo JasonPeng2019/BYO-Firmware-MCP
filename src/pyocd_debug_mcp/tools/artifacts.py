@@ -83,13 +83,16 @@ def build_artifact_handlers() -> dict[str, Callable[..., str]]:
                         "flash_plan_artifact_available" if has_flash_artifact else "provenance_only"
                     ),
                     "next_step": (
-                        "Submit the matching application or bootloader flash plan with the "
-                        "selected canonical ELF or HEX. Refresh only if the stable map is invalid."
+                        "The files were copied as supplied and were not checked as firmware. "
+                        "If the ELF is the build's real image, submit the matching application "
+                        "or bootloader flash plan with the selected canonical ELF or HEX. "
+                        "Refresh only if the stable map is invalid."
                         if has_flash_artifact
                         else "Obtain and collect a coherent ELF (and matching ELF for any HEX) "
                         "before submitting a flash plan."
                     ),
                     "manifest_consumed_automatically": False,
+                    "files_checked_as_firmware": False,
                     "raw_bin_has_trusted_load_address": False,
                     "opens_hardware_gate": False,
                 },

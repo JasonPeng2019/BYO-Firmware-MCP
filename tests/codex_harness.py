@@ -129,6 +129,10 @@ def codex_overrides() -> list[str]:
         f"model={_toml_literal(REQUIRED_MODEL)}",
         f"model_reasoning_effort={_toml_literal(REQUIRED_EFFORT)}",
         f"{server}.command='uv'",
+        # Ignoring the user config also drops its approval choice, and a
+        # non-interactive run then cancels every tool call. Approve the tools of
+        # this suite's own server only; nothing else is approved.
+        f"{server}.default_tools_approval_mode='approve'",
         f"{server}.args=[{launch}]",
         f"{server}.cwd={_toml_literal(project)}",
         f"{server}.startup_timeout_sec=180",
@@ -254,7 +258,8 @@ class CodexAgentTestCase(unittest.TestCase):
             "--skip-git-repo-check",
             # The server writes to the per-user data directory, which sits
             # outside any workspace sandbox, so it needs filesystem access.
-            # Approvals stay enforced; only the filesystem policy is widened.
+            # Only the filesystem policy is widened here. The one approval choice,
+            # for this suite's own server, is in codex_overrides().
             "-s",
             "danger-full-access",
             prompt,

@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import types
 import tempfile
@@ -149,6 +150,68 @@ class SidecarRuntimeTests(unittest.TestCase):
             self.assertEqual(json.loads(first.getvalue())["status"], "manual_grant_unlocked")
             self.assertEqual(len(second.getvalue().splitlines()), 1)
             self.assertEqual(json.loads(second.getvalue())["code"], "manual/already-reserved")
+
+    def test_native_build_helper_works_in_the_callers_folder_not_the_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as raw_root:
+            root = Path(raw_root)
+            project = root / "project"
+            runtime = root / "runtime"
+            (project / ".agent-workspace").mkdir(parents=True)
+            runtime.mkdir()
+            (project / ".agent-workspace" / "manifest.json").write_text(
+                json.dumps({"schema": 1, "product": "byo", "workflow_protocol": 1}),
+                encoding="utf-8",
+            )
+            (runtime / "release-manifest.json").write_text(
+                json.dumps(self._release_manifest()), encoding="utf-8"
+            )
+            # The launcher starts the helper as its own process, in the caller's folder.
+            helper = [
+                sys.executable,
+                "-m",
+                "pyocd_debug_mcp.sidecar",
+                "native-build",
+                "--project-root",
+                str(project),
+                "--runtime-root",
+                str(runtime),
+                "--launcher-version",
+                __version__,
+                "--workflow-protocol",
+                "1",
+                "--",
+                "--project-dir",
+                ".",
+                "--cwd",
+                ".",
+                "--artifact",
+                "note=note.txt",
+            ]
+            write_note = [sys.executable, "-c", "open('build/note.txt', 'w').write('built')"]
+
+            relative = subprocess.run(
+                [*helper, "--build-dir", "build", "--", *write_note],
+                cwd=project,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(relative.returncode, 0, relative.stderr)
+            evidence = json.loads(relative.stdout.splitlines()[-1])
+            note = project / "build" / "note.txt"
+            self.assertTrue(Path(evidence["cwd"]).samefile(project))
+            self.assertTrue(Path(evidence["artifacts"]["note"]).samefile(note))
+
+            refused = subprocess.run(
+                [*helper, "--build-dir", str(runtime / "build"), "--", *write_note],
+                cwd=project,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+            self.assertIn("inside the BYO runtime", refused.stderr)
+            self.assertEqual(sorted(os.listdir(runtime)), ["release-manifest.json"])
 
 
 if __name__ == "__main__":

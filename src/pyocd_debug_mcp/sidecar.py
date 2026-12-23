@@ -281,7 +281,12 @@ def _forward_main(
 
 
 def _helper(args: argparse.Namespace) -> int:
+    # A helper's paths are the caller's own: a relative one means the folder the
+    # command was run from. Only the server needs the runtime as its cwd, so put
+    # the caller's folder back before a helper reads its arguments.
+    invocation_cwd = Path.cwd()
     _install_runtime_context(args, require_capsule=True)
+    os.chdir(invocation_cwd)
     arguments = tuple(args.arguments)
     if arguments[:1] == ("--",):
         arguments = arguments[1:]
