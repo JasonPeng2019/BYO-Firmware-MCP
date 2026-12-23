@@ -942,13 +942,29 @@ _LITE_ACTION_KINDS: dict[ActionCategory, tuple[str, ...]] = {
         "rom",
     ),
 }
+# The closing line of the setup-lite flash refusals. Its two parts are
+# alternatives, so they are one remedy joined by "or", never a sequence.
+_LITE_FLASH_REMEDY = (
+    "a new board_setup-plan whose setup-lite confirmation gives flash.backend_target and "
+    "the erase_sectors this image needs, or flash_raw, which bypasses this setup-lite map"
+)
 
 
-def _lite_refusal_note(action: ActionCategory, blocker: Mapping[str, object] | None) -> str:
-    """Say which confirmed region stopped a lite request and how to correct it."""
+def _lite_refusal_note(
+    action: ActionCategory, blocker: Mapping[str, object] | None
+) -> tuple[str, str]:
+    """Say which confirmed region stopped a lite request, and the remedy that agrees with it.
 
+    The remedy is the closing line a client acts on. It is one statement, so
+    that alternatives are never printed as a sequence of required steps.
+    """
+
+    fitting_region = f"choose a range inside a confirmed region that {action.value} applies to"
     if blocker is None:
-        return "no confirmed region contains the whole range"
+        return (
+            "no confirmed region contains the whole range",
+            f"{fitting_region}, or confirm a region for this range in a new board_setup-plan",
+        )
     name = str(blocker.get("name") or "unnamed")
     kind = str(blocker.get("kind"))
     fitting = _LITE_ACTION_KINDS[action]
@@ -957,7 +973,8 @@ def _lite_refusal_note(action: ActionCategory, blocker: Mapping[str, object] | N
     if ("bootloader_flash" if kind == "bootloader" else kind) not in fitting:
         return (
             f"the confirmed region '{name}' is {kind}, which {action.value} does not apply "
-            f"to; {action.value} applies to {', '.join(fitting)}"
+            f"to; {action.value} applies to {', '.join(fitting)}",
+            fitting_region,
         )
     needed = _LITE_NEEDED_PERMISSION[action]
     if blocker.get(needed) is not True:
@@ -972,9 +989,14 @@ def _lite_refusal_note(action: ActionCategory, blocker: Mapping[str, object] | N
             f"confirm that region with {needed}=true when setup asks for the setup-lite "
             "confirmation; this map stays in force until the new one commits. Flash that "
             "flash_application or flash_bootloader should program must be confirmed with "
-            "writable=true"
+            "writable=true",
+            f"a new board_setup-plan that confirms that region with {needed}=true, if the "
+            "datasheet supports it",
         )
-    return f"the confirmed region '{name}' is {kind}, which {action.value} does not apply to"
+    return (
+        f"the confirmed region '{name}' is {kind}, which {action.value} does not apply to",
+        fitting_region,
+    )
 
 
 def _check_lite_range(board_id: str, action: ActionCategory, requested: AddressRange) -> RegionKind:
@@ -1070,11 +1092,12 @@ def _check_lite_range(board_id: str, action: ActionCategory, requested: AddressR
         if write_only:
             return RegionKind.PERIPHERAL_WRITE_ONLY
         return min(containing_kinds, key=lambda kind: kind.value)
+    note, remedy = _lite_refusal_note(action, blocker)
     raise SafetyPolicyError(
         "safety/lite-containment-refused",
         f"The requested {action.value} range is not fully confirmed by this setup-lite map: "
-        f"{_lite_refusal_note(action, blocker)}.",
-        remedy=("use_raw_operation", "board_setup"),
+        f"{note}.",
+        remedy=(remedy,),
     )
 
 
@@ -1101,7 +1124,7 @@ def _check_flash_safety(tool_name: str, board_id: str, artifact: Path) -> None:
             raise SafetyPolicyError(
                 "safety/lite-flash-evidence-unavailable",
                 "setup-lite has no confirmed flash backend and erase-sector evidence.",
-                remedy=("flash_raw", "board_setup"),
+                remedy=(_LITE_FLASH_REMEDY,),
             )
         backend_target = flash.get("backend_target")
         sectors = flash.get("erase_sectors")
@@ -1115,7 +1138,7 @@ def _check_flash_safety(tool_name: str, board_id: str, artifact: Path) -> None:
             raise SafetyPolicyError(
                 "safety/lite-flash-evidence-unavailable",
                 "setup-lite flash requires a matching confirmed backend target and erase sectors.",
-                remedy=("flash_raw", "board_setup"),
+                remedy=(_LITE_FLASH_REMEDY,),
             )
         sector_ranges: list[AddressRange] = []
         try:
@@ -1136,7 +1159,7 @@ def _check_flash_safety(tool_name: str, board_id: str, artifact: Path) -> None:
             raise SafetyPolicyError(
                 "safety/lite-flash-evidence-unavailable",
                 f"setup-lite erase-sector evidence is invalid: {exc}",
-                remedy=("flash_raw", "board_setup"),
+                remedy=(_LITE_FLASH_REMEDY,),
             ) from exc
         evidence = _safety_policy._extract_runtime_evidence(role, artifact)  # noqa: SLF001 - shared verified parser
         action = (
@@ -1189,7 +1212,7 @@ def _check_flash_safety(tool_name: str, board_id: str, artifact: Path) -> None:
             raise SafetyPolicyError(
                 "safety/geometry-incomplete",
                 "Confirmed erase sectors do not fully cover the artifact's flash content.",
-                remedy=("flash_raw", "board_setup"),
+                remedy=(_LITE_FLASH_REMEDY,),
             )
         for sector in touched:
             _check_lite_range(board_id, action, sector)

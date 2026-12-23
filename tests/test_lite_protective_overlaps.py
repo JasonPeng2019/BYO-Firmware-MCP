@@ -171,24 +171,29 @@ class LiteProtectiveOverlapTests(unittest.TestCase):
         # The advice must be something that would help. A permission cannot make
         # an action apply to a kind of region it is never used on; where the kind
         # does fit, the advice names the route that really replaces the map.
+        # The closing words are the line a client acts on, so each case names
+        # them in full: one remedy that agrees with the advice, never a raw
+        # operation and never two alternatives joined as steps.
         self.commit(
             [
                 region("application_flash", FLASH, FLASH + 0x100, writable=False),
                 region("peripheral", PERIPHERAL, PERIPHERAL + 0x100),
             ]
         )
-        for action, start, advice, not_advice in (
+        for action, start, advice, not_advice, closing in (
             (
                 ActionCategory.MEMORY_WRITE,
                 FLASH,
                 "memory_write applies to ram, physical_ram",
                 "writable=true",
+                "choose a range inside a confirmed region that memory_write applies to",
             ),
             (
                 ActionCategory.BREAKPOINT,
                 PERIPHERAL,
                 "breakpoint applies to ram, physical_ram, application_flash",
                 "executable=true",
+                "choose a range inside a confirmed region that breakpoint applies to",
             ),
             (
                 ActionCategory.FLASH_APPLICATION,
@@ -198,14 +203,26 @@ class LiteProtectiveOverlapTests(unittest.TestCase):
                 "target_tier=setup-lite and the same board name and MCU part number, and "
                 "confirm that region with writable=true",
                 "does not apply",
+                "a new board_setup-plan that confirms that region with writable=true, if the "
+                "datasheet supports it",
+            ),
+            (
+                ActionCategory.MEMORY_READ,
+                PERIPHERAL + 0x1000,
+                "no confirmed region contains the whole range",
+                "does not apply",
+                "choose a range inside a confirmed region that memory_read applies to, or "
+                "confirm a region for this range in a new board_setup-plan",
             ),
         ):
             with self.subTest(action=action):
                 with self.assertRaises(SafetyPolicyError) as caught:
                     self.server._check_lite_range(BOARD, action, AddressRange(start, start + 4))
                 self.assertEqual(caught.exception.code, "safety/lite-containment-refused")
-                self.assertIn(advice, str(caught.exception))
-                self.assertNotIn(not_advice, str(caught.exception))
+                text = str(caught.exception)
+                self.assertIn(advice, text)
+                self.assertNotIn(not_advice, text)
+                self.assertEqual(text.rpartition(" Required remedy: ")[2], f"{closing}.")
 
     def test_write_only_full_mask_writes_without_read_for_every_order(self) -> None:
         for ordered in itertools.permutations(

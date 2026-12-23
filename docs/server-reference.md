@@ -171,7 +171,11 @@ gate.
 persists the endpoint, performs a bounded TCP reachability check, and can retain
 an endpoint even if it is unavailable at that moment. It does not itself open a
 debug session. The registry is durable inventory configuration, not an approval
-or a claim that the remote board is safe.
+or a claim that the remote board is safe. A J-Link reached through a remote
+probe server does not get the extra debug-port read that the server makes, for
+a J-Link connected directly to this computer, after each call that ends with a
+write, so after a halt, a resume or a new breakpoint the state may be out of
+date until the next call.
 
 ### Discovery hooks
 
