@@ -909,8 +909,9 @@ def _active_lite_recovery_policy(board_id: str) -> LiteRecoveryPolicy | None:
     )
 
 
-# The permission a confirmed lite region must carry for each action. Used only
-# to word a refusal; the decision is the expression inside _check_lite_range.
+# The permission a confirmed lite region must carry for each action, and the
+# kinds of region each action applies to. Used only to word a refusal; the
+# decision is the expression inside _check_lite_range.
 _LITE_NEEDED_PERMISSION: dict[ActionCategory, str] = {
     ActionCategory.MEMORY_READ: "readable",
     ActionCategory.MEMORY_WRITE: "writable",
@@ -918,6 +919,28 @@ _LITE_NEEDED_PERMISSION: dict[ActionCategory, str] = {
     ActionCategory.FLASH_APPLICATION: "writable",
     ActionCategory.FLASH_BOOTLOADER: "writable",
     ActionCategory.BREAKPOINT: "executable",
+}
+_LITE_ACTION_KINDS: dict[ActionCategory, tuple[str, ...]] = {
+    ActionCategory.MEMORY_READ: (
+        "ram",
+        "physical_ram",
+        "application_flash",
+        "bootloader_flash",
+        "rom",
+        "peripheral",
+        "peripheral_read_only",
+    ),
+    ActionCategory.MEMORY_WRITE: ("ram", "physical_ram"),
+    ActionCategory.REGISTER_WRITE: ("peripheral", "peripheral_write_only"),
+    ActionCategory.FLASH_APPLICATION: ("application_flash",),
+    ActionCategory.FLASH_BOOTLOADER: ("bootloader_flash",),
+    ActionCategory.BREAKPOINT: (
+        "ram",
+        "physical_ram",
+        "application_flash",
+        "bootloader_flash",
+        "rom",
+    ),
 }
 
 
@@ -928,15 +951,28 @@ def _lite_refusal_note(action: ActionCategory, blocker: Mapping[str, object] | N
         return "no confirmed region contains the whole range"
     name = str(blocker.get("name") or "unnamed")
     kind = str(blocker.get("kind"))
+    fitting = _LITE_ACTION_KINDS[action]
+    # The kind of region comes first: a permission cannot make an action apply
+    # to a kind of region it is never used on.
+    if ("bootloader_flash" if kind == "bootloader" else kind) not in fitting:
+        return (
+            f"the confirmed region '{name}' is {kind}, which {action.value} does not apply "
+            f"to; {action.value} applies to {', '.join(fitting)}"
+        )
     needed = _LITE_NEEDED_PERMISSION[action]
     if blocker.get(needed) is not True:
         plain = {"readable": "not readable", "writable": "read-only", "executable": "not code"}
         return (
             f"the confirmed region '{name}' ({kind}) was entered in setup with "
-            f"{needed}=false, so this map treats it as {plain[needed]}. If the datasheet "
-            f"supports it, run board_setup again and confirm that region with {needed}=true; "
-            "flash that flash_application or flash_bootloader should program must be "
-            "confirmed with writable=true"
+            f"{needed}=false, so this map treats it as {plain[needed]}. board_validate does "
+            "not change a confirmed region. If the datasheet supports it, replace this "
+            "setup-lite map: load board_setup-plan for this board (setup_overview lists it "
+            "as optional_escalation), submit a new plan with mode=setup, "
+            "target_tier=setup-lite and the same board name and MCU part number, and "
+            f"confirm that region with {needed}=true when setup asks for the setup-lite "
+            "confirmation; this map stays in force until the new one commits. Flash that "
+            "flash_application or flash_bootloader should program must be confirmed with "
+            "writable=true"
         )
     return f"the confirmed region '{name}' is {kind}, which {action.value} does not apply to"
 

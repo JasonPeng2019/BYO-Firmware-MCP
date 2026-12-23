@@ -219,9 +219,17 @@ def calls_fitting(kind: RegionKind) -> str:
 
     The wording is derived from ``_ALLOWED_KINDS``, the table that decides, so
     the advice in a refusal cannot name a call that the same table refuses.
+    ROM is the one exception: the table admits a breakpoint there, but a
+    breakpoint is placed only in the deployed application or bootloader flash,
+    so ``set_breakpoint`` is not advice for ROM.
     """
 
-    fitting = [call for action, call in _ACTION_CALLS.items() if kind in _ALLOWED_KINDS[action]]
+    fitting = [
+        call
+        for action, call in _ACTION_CALLS.items()
+        if kind in _ALLOWED_KINDS[action]
+        and not (action is ActionCategory.BREAKPOINT and kind is RegionKind.ROM)
+    ]
     if not fitting:
         return f"No guarded call applies to {kind.value}."
     return f"Calls that fit {kind.value}: {'; '.join(fitting)}."

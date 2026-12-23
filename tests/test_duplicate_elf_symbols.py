@@ -329,15 +329,21 @@ class RegisteredMcpSymbolTests(unittest.TestCase):
                 result = self.invoke(name, parameters, permission=permission)
                 self.assertNotIn("Refused", result)
                 self.assertIn(expected, self.backend.calls, result)
-        for name, register in (
-            ("read_cpu_register", "pc"),
-            ("read_execution_state", "r0"),
-            ("read_cpu_register", "not_a_register"),
+        # A refused name says what to type instead: the tools for a register of
+        # the other class, or this class's names on the connected core.
+        for name, register, guidance in (
+            ("read_cpu_register", "pc", "execution-state register: use read_execution_state"),
+            ("read_execution_state", "r0", "ordinary CPU/FP register: use read_cpu_register"),
+            ("read_cpu_register", "not_a_register", "Supported ordinary CPU/FP names: r0."),
+            ("read_execution_state", "banana", "Supported execution-state names: pc, xpsr."),
+            ("read_cpu_register", "s99", "connected core. Supported ordinary CPU/FP names: r0."),
+            ("read_execution_state", "msp", "Supported execution-state names: pc, xpsr."),
         ):
             with self.subTest(refused=name, register=register):
                 self.backend.calls.clear()
                 result = public_text(self.server, name, {"board_id": self.board, "name": register})
                 self.assertIn("Refused", result)
+                self.assertIn(guidance, result)
                 self.assertFalse(
                     any(call[0] == "read_core_register" for call in self.backend.calls)
                 )

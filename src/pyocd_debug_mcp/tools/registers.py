@@ -63,6 +63,26 @@ def _is_prohibited(name: str) -> bool:
     return name.endswith(("_ns", "_s")) or any(term in name for term in _PROHIBITED_TERMS)
 
 
+def _in_class(normalized: str, *, execution_state: bool) -> bool:
+    if execution_state:
+        return normalized in _EXECUTION_REGISTERS
+    return _ORDINARY_REGISTER.fullmatch(normalized) is not None
+
+
+def _class_names(supported: set[str], *, execution_state: bool) -> str:
+    """The connected core's names in one class, in reading order (r2 before r10)."""
+
+    names = (item for item in supported if _in_class(item, execution_state=execution_state))
+    return ", ".join(
+        sorted(
+            names,
+            key=lambda item: [
+                int(part) if part.isdigit() else part for part in re.split(r"(\d+)", item)
+            ],
+        )
+    )
+
+
 def _validate_supported(
     services: RegisterToolServices,
     board_id: str,
@@ -76,22 +96,31 @@ def _validate_supported(
             "register/prohibited",
             f"Register '{name}' is security/provisioning-related and unavailable.",
         )
-    expected_class = (
-        normalized in _EXECUTION_REGISTERS
-        if execution_state
-        else _ORDINARY_REGISTER.fullmatch(normalized) is not None
+    class_name = "execution-state" if execution_state else "ordinary CPU/FP"
+    expected_class = _in_class(normalized, execution_state=execution_state)
+    supported = {item.casefold() for item in services.supported_registers(board_id)}
+    # A refusal says what to type instead: the tools for a register of the other
+    # class, or this class's names on the connected core.
+    names = (
+        f"Supported {class_name} names: {_class_names(supported, execution_state=execution_state)}."
     )
     if not expected_class:
-        class_name = "execution-state" if execution_state else "ordinary CPU/FP"
+        if normalized in supported and _in_class(normalized, execution_state=not execution_state):
+            names = (
+                "It is an ordinary CPU/FP register: use read_cpu_register "
+                "(or write_cpu_register to change it)."
+                if execution_state
+                else "It is an execution-state register: use read_execution_state "
+                "(or set_execution_state to change it)."
+            )
         return None, _refusal(
             "register/wrong-class",
-            f"Register '{name}' is not in the {class_name} register class.",
+            f"Register '{name}' is not in the {class_name} register class. {names}",
         )
-    supported = {item.casefold() for item in services.supported_registers(board_id)}
     if normalized not in supported:
         return None, _refusal(
             "register/unsupported",
-            f"Register '{name}' is not supported by the connected core.",
+            f"Register '{name}' is not supported by the connected core. {names}",
         )
     return normalized, None
 

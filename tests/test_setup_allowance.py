@@ -3,7 +3,11 @@
 from __future__ import annotations
 import unittest
 from unittest.mock import Mock
-from pyocd_debug_mcp.guardrails.plan_defs import definition_for_action
+from pyocd_debug_mcp.guardrails.plan_defs import (
+    _GUIDANCE,
+    PLAN_DEFINITIONS,
+    definition_for_action,
+)
 from pyocd_debug_mcp.guardrails.plan_engine import PlanEngine, _PlanState
 from pyocd_debug_mcp.kernel.run_state import ServerRun
 
@@ -71,3 +75,15 @@ class StaleSetupAllowanceSpecTests(unittest.TestCase):
         active = engine.active_plan("board_setup", "board")
         self.assertIsNotNone(active)
         self.assertEqual(active.plan_id, "P2")  # type: ignore[union-attr]
+
+
+class PlanGuideExampleTests(unittest.TestCase):
+    def test_every_plan_guide_example_names_exactly_its_action_fields(self) -> None:
+        # A client copies the guide's example. An example that leaves out a
+        # required field, as board_setup's left out target_tier, is refused.
+        for name, definition in PLAN_DEFINITIONS.items():
+            with self.subTest(plan=name):
+                self.assertEqual(
+                    set(_GUIDANCE[name].example_parameters),
+                    {field.name for field in definition.action_fields},
+                )

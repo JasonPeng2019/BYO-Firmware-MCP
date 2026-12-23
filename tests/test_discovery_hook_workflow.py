@@ -180,6 +180,7 @@ class ProbeDiscoveryWorkflowTests(_WorkflowCase):
         refreshed = self.flow.refresh(ticket.retry_id)
         self.assertEqual(refreshed["status"], "discovery_hooks_refreshed")
         self.assertEqual(refreshed["retry_call"]["tool"], "setup_overview")
+        self.assertIn("Retry the original call in retry_call.", refreshed["agent_prompt"])
         self.assertEqual(len(refreshed["discovered_probes"]), 1)
 
         # 4. Rerunning the operation now sees the device and can select it.
@@ -193,7 +194,12 @@ class ProbeDiscoveryWorkflowTests(_WorkflowCase):
     def test_refreshing_again_after_an_edit_restores_service(self) -> None:
         self.flow.native_ports = [_port("COM3")]
         self.flow.install([hook_entry("probe-hook", "probe", argv=["probe"])])
-        self.flow.refresh()
+        # A refresh made for no failed call carries no retry_call and names none.
+        standalone = self.flow.refresh()
+        self.assertEqual(standalone["status"], "discovery_hooks_refreshed")
+        self.assertNotIn("retry_call", standalone)
+        self.assertIn("there is no retry_call", standalone["agent_prompt"])
+        self.assertNotIn("Retry the original call", standalone["agent_prompt"])
         (self.flow.root / "hook.py").write_text(
             'import json,sys;json.dump({"schema_version":1,"kind":"probe",'
             '"probes":[{"provider":"cmsisdap","unique_id":"NEWUID","description":"Edited"}]},'

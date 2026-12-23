@@ -357,7 +357,10 @@ Call the all-NULL `board_setup-plan` first whenever hardware access is desired,
 before loading it and before any other `*-plan` tool. Ask for the familiar
 board name and exact board/MCU identity. Every matching YAML routes first to
 `board_validate`; an absent profile or a specific validation remedy routes
-through `load_setup_tool` and setup/repair. Fresh setup also requires a local
+through `load_setup_tool` and setup/repair. A deliberate change of an existing
+board's policy, which `setup_overview` lists as `optional_escalation`, uses a
+new `board_setup-plan` with the same board name and MCU part number; that is
+how a region confirmed in setup-lite is corrected. Fresh setup also requires a local
 official PDF datasheet and exact MCU ordering code. Supply its digest only as an
 optional cross-check; the server computes the authoritative SHA-256 and captures
 the exact bytes. Do not ask the user for a CMSIS-Pack filename or pyOCD target.

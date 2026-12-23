@@ -167,6 +167,46 @@ class LiteProtectiveOverlapTests(unittest.TestCase):
                         self.assertEqual(caught.exception.code, "safety/lite-containment-refused")
                         self.assertEqual(self.backend.calls, before)
 
+    def test_refusal_checks_the_kind_of_region_before_the_permission(self) -> None:
+        # The advice must be something that would help. A permission cannot make
+        # an action apply to a kind of region it is never used on; where the kind
+        # does fit, the advice names the route that really replaces the map.
+        self.commit(
+            [
+                region("application_flash", FLASH, FLASH + 0x100, writable=False),
+                region("peripheral", PERIPHERAL, PERIPHERAL + 0x100),
+            ]
+        )
+        for action, start, advice, not_advice in (
+            (
+                ActionCategory.MEMORY_WRITE,
+                FLASH,
+                "memory_write applies to ram, physical_ram",
+                "writable=true",
+            ),
+            (
+                ActionCategory.BREAKPOINT,
+                PERIPHERAL,
+                "breakpoint applies to ram, physical_ram, application_flash",
+                "executable=true",
+            ),
+            (
+                ActionCategory.FLASH_APPLICATION,
+                FLASH,
+                "load board_setup-plan for this board (setup_overview lists it as "
+                "optional_escalation), submit a new plan with mode=setup, "
+                "target_tier=setup-lite and the same board name and MCU part number, and "
+                "confirm that region with writable=true",
+                "does not apply",
+            ),
+        ):
+            with self.subTest(action=action):
+                with self.assertRaises(SafetyPolicyError) as caught:
+                    self.server._check_lite_range(BOARD, action, AddressRange(start, start + 4))
+                self.assertEqual(caught.exception.code, "safety/lite-containment-refused")
+                self.assertIn(advice, str(caught.exception))
+                self.assertNotIn(not_advice, str(caught.exception))
+
     def test_write_only_full_mask_writes_without_read_for_every_order(self) -> None:
         for ordered in itertools.permutations(
             [

@@ -66,7 +66,11 @@ jobs:
         run: |
           git rev-parse HEAD
           python -c "import platform, sys; print(sys.version); print(platform.platform()); print(platform.machine())"
+          # In the Linux container the runner.temp expression gives the host's
+          # folder, and an upload step translates it only at the start of its
+          # path list. Later lines of a list name this folder as the steps see it.
           {
+            echo "BYO_RUNNER_TEMP=$RUNNER_TEMP"
             echo "BYO_MANAGED_TEST_EVIDENCE=$RUNNER_TEMP/managed-analysis-contracts"
             echo "BYO_WINDOWS_REGRESSION_EVIDENCE=$RUNNER_TEMP/windows-analysis-regressions"
             echo "BYO_WINDOWS_ACCEPTANCE_EVIDENCE=$RUNNER_TEMP/windows-analysis-acceptance"
@@ -208,8 +212,8 @@ jobs:
           name: server-package-proof-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/server-package-proof/*.stdout
-            ${{ runner.temp }}/server-package-proof/*.stderr
-            ${{ runner.temp }}/server-package-proof/*.txt
+            ${{ env.BYO_RUNNER_TEMP }}/server-package-proof/*.stderr
+            ${{ env.BYO_RUNNER_TEMP }}/server-package-proof/*.txt
           if-no-files-found: error
           retention-days: 90
 
@@ -229,14 +233,14 @@ jobs:
           name: server-analysis-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ github.workspace }}/fixture-failures/
-            ${{ runner.temp }}/managed-analysis-contracts/
-            ${{ runner.temp }}/windows-analysis-regressions/
-            ${{ runner.temp }}/windows-analysis-acceptance/
+            ${{ env.BYO_RUNNER_TEMP }}/managed-analysis-contracts/
+            ${{ env.BYO_RUNNER_TEMP }}/windows-analysis-regressions/
+            ${{ env.BYO_RUNNER_TEMP }}/windows-analysis-acceptance/
             ${{ env.BYO_FR15_CASE_EVIDENCE }}/
-            ${{ runner.temp }}/analysis-contracts.xml
-            ${{ runner.temp }}/swd-isolation.xml
-            ${{ runner.temp }}/setup-lite.xml
-            ${{ runner.temp }}/protection-contracts.xml
+            ${{ env.BYO_RUNNER_TEMP }}/analysis-contracts.xml
+            ${{ env.BYO_RUNNER_TEMP }}/swd-isolation.xml
+            ${{ env.BYO_RUNNER_TEMP }}/setup-lite.xml
+            ${{ env.BYO_RUNNER_TEMP }}/protection-contracts.xml
             ${{ env.BYO_SAFETY_REGRESSION_EVIDENCE }}/
           include-hidden-files: true
           if-no-files-found: warn

@@ -403,7 +403,7 @@ def build_discovery_handlers(
             "hooks": [execution.diagnostic_row() for execution in executions],
             "discovered_probes": probe_rows,
             "discovered_serial_ports": uart_rows,
-            "agent_prompt": _refresh_prompt(succeeded, failed, probe_rows, uart_rows),
+            "agent_prompt": _refresh_prompt(succeeded, failed, probe_rows, uart_rows, ticket),
         }
 
         if ticket is not None:
@@ -582,14 +582,17 @@ def _refresh_prompt(
     failed: Sequence[HookExecution],
     probe_rows: Sequence[Mapping[str, object]],
     uart_rows: Sequence[Mapping[str, object]],
+    ticket: RetryContext | None,
 ) -> str:
+    # Name retry_id and retry_call only when this response carries them.
     if failed:
         first = failed[0]
+        again = "again with the same retry_id" if ticket is not None else "again"
         return (
             f"{len(failed)} of {len(failed) + len(succeeded)} hooks did not produce usable "
             f"output. The first failure was '{first.hook_id}' ({first.outcome}): "
-            f"{first.failure_detail} Repair that hook and call {REFRESH_TOOL} again with "
-            "the same retry_id. Tell the user plainly that the local helper is not working "
+            f"{first.failure_detail} Repair that hook and call {REFRESH_TOOL} {again}. "
+            "Tell the user plainly that the local helper is not working "
             "yet; do not show them this JSON."
         )
     if not probe_rows and not uart_rows:
@@ -604,8 +607,14 @@ def _refresh_prompt(
         found.append(f"{len(probe_rows)} debug probe(s)")
     if uart_rows:
         found.append(f"{len(uart_rows)} serial port(s)")
+    next_step = (
+        "Retry the original call in retry_call."
+        if ticket is not None and ticket.retry_call() is not None
+        else "This refresh was not made for a failed call, so there is no retry_call: "
+        "call again the tool that could not see this hardware."
+    )
     return (
-        f"Hook discovery succeeded and found {' and '.join(found)}. Retry the original "
-        "call in retry_call. If the user must choose between several, present only the "
+        f"Hook discovery succeeded and found {' and '.join(found)}. {next_step} "
+        "If the user must choose between several, present only the "
         "friendly_name values and never the identifiers."
     )

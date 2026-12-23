@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 from pyocd.core.memory_map import FlashRegion, MemoryMap, RamRegion
 from pyocd.core.target import Target
+from pyocd.coresight.dap import DP_RDBUFF
+from pyocd.probe.aggregator import PROBE_CLASSES
 
 from pyocd_debug_mcp.adapters import swd_pyocd
 from pyocd_debug_mcp.adapters.swd_interface import TargetSessionHandle
@@ -205,6 +207,40 @@ class BreakpointInstallationTests(unittest.TestCase):
                 ("flush", None),
             ],
         )
+
+    def test_jlink_call_that_ends_with_a_write_is_followed_by_a_debug_port_read(self) -> None:
+        # Found on the Nordic board: a J-Link holds the write that ends a hardware
+        # breakpoint, halt, resume or memory write until the next debug-port
+        # transfer, and pyOCD's flush() does not send it. The core ran past the
+        # new breakpoint and get_state said RUNNING until a later call touched
+        # the chip. Other probes are unchanged: every other test here uses a
+        # session with no J-Link and a target with no debug port.
+        class FakeJLink:
+            pass
+
+        target = FakeTarget(realized_after_flush=hardware_breakpoint())
+        for name in ("halt", "resume", "write_memory"):
+            setattr(target, name, lambda *_args, name=name: target.calls.append((name, None)))
+        setattr(
+            target,
+            "dp",
+            SimpleNamespace(read_reg=lambda address: target.calls.append(("dp.read_reg", address))),
+        )
+        handle = handle_for(target)
+        handle.session.probe = FakeJLink()
+        interface = PyOCDSWDInterface()
+
+        with patch.dict(PROBE_CLASSES, {"jlink": FakeJLink}):
+            for call in (
+                lambda: interface.set_breakpoint(handle, 0x5678),
+                lambda: interface.halt(handle),
+                lambda: interface.resume(handle),
+                lambda: interface.write_memory(handle, 0x20000000, 1, 32),
+            ):
+                target.calls.clear()
+                call()
+                self.assertEqual(target.calls[-1], ("dp.read_reg", DP_RDBUFF))
+                self.assertEqual(target.calls.count(("dp.read_reg", DP_RDBUFF)), 1)
 
     def test_manager_flush_failure_rolls_back_but_reports_uncertain_provider_state(self) -> None:
         backend_error = RuntimeError("provider failed")

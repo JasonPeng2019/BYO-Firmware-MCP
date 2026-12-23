@@ -27,6 +27,7 @@ from pyocd.core.helpers import ConnectHelper  # type: ignore[import-untyped]
 from pyocd.core.session import Session  # type: ignore[import-untyped]
 from pyocd.core.target import Target  # type: ignore[import-untyped]
 from pyocd.coresight.cortex_m import CortexM  # type: ignore[import-untyped]
+from pyocd.coresight.dap import DP_RDBUFF  # type: ignore[import-untyped]
 from pyocd.flash.file_programmer import FileProgrammer  # type: ignore[import-untyped]
 from pyocd.probe.aggregator import DebugProbeAggregator  # type: ignore[import-untyped]
 from pyocd.probe.tcp_client_probe import TCPClientProbe  # type: ignore[import-untyped]
@@ -60,6 +61,7 @@ from pyocd_debug_mcp.pack_provision import (
 from pyocd_debug_mcp.probe_inventory import (
     _probe_info_from_pyocd_probe,
     list_connected_probes_cli,
+    probe_family_from_pyocd_probe,
     registered_provider_ids,
 )
 from pyocd_debug_mcp.target_errors import (
@@ -664,6 +666,23 @@ def _suspend_step_breakpoint(target: Any, breakpoint: Any) -> Iterator[None]:
             ) from exc
 
 
+def _complete_last_write(session: Any) -> None:
+    """Make a J-Link carry out the write that ended an operation before it returns.
+
+    pyOCD ends halt, resume, a memory write and a hardware breakpoint with a
+    write to the access port and then ``flush()``, which does nothing for a
+    J-Link. The probe holds that last write back until the next debug-port
+    transfer, so the core kept running after ``halt``, stayed halted after
+    ``resume`` and ran past a new breakpoint until some later call happened to
+    touch the chip. Reading the debug port's read buffer is that next
+    transfer: it repeats the previous read result and changes nothing on the
+    chip. Operations that already end with a read need no call.
+    """
+    if probe_family_from_pyocd_probe(getattr(session, "probe", None)) != "jlink":
+        return
+    session.target.dp.read_reg(DP_RDBUFF)
+
+
 def _restore_step_control(target: Any, saved: int) -> None:
     """pyOCD restores C_MASKINTS/C_PMOV on normal return; also restore on errors."""
     core = target.selected_core_or_raise
@@ -744,6 +763,8 @@ class PyOCDSWDInterface(SWDInterface):
         with _backend_stdout_to_stderr():
             self._verify_session_pack_source(session, target, pack, pdsc_device)
             _open_refusing_protected_target(session)
+            # Connect mode "halt" ends with the halt request itself.
+            _complete_last_write(session)
             self._verify_session_pack_source(session, target, pack, pdsc_device)
 
     @staticmethod
@@ -1180,6 +1201,7 @@ class PyOCDSWDInterface(SWDInterface):
         try:
             with _backend_stdout_to_stderr():
                 handle.session.target.write_memory(address, value, width_bits)
+                _complete_last_write(handle.session)
         except Exception as exc:  # noqa: BLE001 - preserve backend context
             raise _typed_backend_error(exc) from exc
 
@@ -1231,6 +1253,7 @@ class PyOCDSWDInterface(SWDInterface):
         try:
             with _backend_stdout_to_stderr():
                 handle.session.target.halt()
+                _complete_last_write(handle.session)
         except Exception as exc:  # noqa: BLE001 - preserve backend context
             raise _typed_backend_error(exc) from exc
 
@@ -1238,6 +1261,7 @@ class PyOCDSWDInterface(SWDInterface):
         try:
             with _backend_stdout_to_stderr():
                 handle.session.target.resume()
+                _complete_last_write(handle.session)
         except Exception as exc:  # noqa: BLE001 - preserve backend context
             raise _typed_backend_error(exc) from exc
 
@@ -1510,6 +1534,7 @@ class PyOCDSWDInterface(SWDInterface):
                     try:
                         target.selected_core_or_raise.bp_manager.flush()
                         target.flush()
+                        _complete_last_write(handle.session)
                         realized = target.find_breakpoint(address)
                     except Exception as exc:  # noqa: BLE001 - pre-existing state is unowned
                         raise TargetStateError(
@@ -1553,6 +1578,8 @@ class PyOCDSWDInterface(SWDInterface):
                         "provider state could not be proven."
                     )
                 target.flush()
+                # A hardware breakpoint ends with its comparator write.
+                _complete_last_write(handle.session)
                 if _breakpoint_kind(realized) == "sw":
                     observed, error = _read_unfiltered_instruction16(target, address)
                     if error is not None or observed != 0xBE00:

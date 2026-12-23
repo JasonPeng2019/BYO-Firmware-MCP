@@ -413,7 +413,9 @@ def build_setup_handlers(services: SetupToolServices) -> dict[str, Callable[...,
         Use the all-NULL call before attempting hardware access. It explains how to ask for the
         board's familiar name and exact board/MCU identity, route an existing matching YAML profile
         to board_validate, and load the hidden setup workflow only when the profile is absent or
-        validation fails. Do not populate a setup plan for a healthy profile that validates.
+        validation fails. Do not populate a setup plan for a healthy profile that validates,
+        except to deliberately replace that board's policy (setup_overview's
+        optional_escalation), which is how a region confirmed in setup-lite is corrected.
         If setup is blocked because no probe or no serial port is visible, that block names the
         discovery-hook contract call to make; a hook is only appropriate after the
         locked-environment check it names also reports nothing.

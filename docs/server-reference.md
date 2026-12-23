@@ -185,7 +185,9 @@ actual discovery failure, an opaque short-lived retry ticket. The agent writes
 the hook and manifest under `.firm/discovery_hooks`; the server never accepts a
 caller-supplied script path, argv, or code through MCP. `refresh_discovery_hooks`
 loads the designated manifest, hashes its files, runs eligible hooks once, and
-returns friendly inventory rows plus the exact retry call.
+returns friendly inventory rows. When it was called with a retry ticket it also
+returns the exact retry call; a refresh made for no failed call has none and
+says so.
 
 Hooks run only for a kind whose native discovery is empty. Their output can name
 hardware only. It cannot select a target, create a profile, open a connection,
@@ -203,6 +205,10 @@ profiles, and returns server-generated next calls and friendly choices.
 * An incomplete/failed profile routes to the repair allowance and
   `board_fix_setup`.
 * A stale or invalid safety map routes to `board_safety_refresh`.
+* A matching no-setup or setup-lite profile also lists `optional_escalation`: a
+  new `board_setup-plan` with the same board name and MCU part number
+  deliberately replaces that board's policy. This is how a region confirmed in
+  setup-lite is corrected; `board_validate` does not change a confirmed region.
 
 Before using a setup/validation path, the client calls
 `load_setup_tool(board_id, tool_name)`. This records a per-run disclosure of the
@@ -211,7 +217,8 @@ specific workflow and returns its exact guidance. It is not itself authority.
 ### Setup transaction
 
 `board_setup-plan` is a permission-locked plan whose action parameters bind
-one mode (`setup` or `repair`), selected connection, display name, exact MCU
+the tier to commit (`target_tier`: `setup-lite` or `setup-full`), one mode
+(`setup` or `repair`), selected connection, display name, exact MCU
 part number, UART requirement/baud/identity, and local authoritative datasheet
 path. The user supplies normal board facts; the server selects or validates the
 technical facts.
@@ -757,10 +764,12 @@ runtime consumes/checks accepted usage at dispatch, not when the guide is read.
 | `write_serial-plan` → `write_serial` | `text`, `baudrate`, `port`, `append_newline`, `timeout_seconds`, `on_exit` | bounded write/finalizer |
 
 `board_setup-plan` is separate from that general family. Its exact nested
-object is `mode`, `connection_id`, `display_name`, `mcu_part_number`,
-`requires_uart`, `serial_baudrate`, `serial_id`, and `datasheet_path`. Mode is
-only `setup` or `repair`; a required UART has a positive baud rate, otherwise
-that field is null. The server reads and hashes the supplied local PDF itself.
+object is `target_tier`, `mode`, `connection_id`, `display_name`,
+`mcu_part_number`, `requires_uart`, `serial_baudrate`, `serial_id`, and
+`datasheet_path`. `target_tier` is required and is only `setup-lite` or
+`setup-full`. Mode is only `setup` or `repair`; a required UART has a positive
+baud rate, otherwise that field is null. The server reads and hashes the
+supplied local PDF itself.
 
 ## C. Setup state machine, phase by phase
 
@@ -994,7 +1003,9 @@ the next operation or an explicit `disconnect`.
 `read_cpu_register(board_id, name)` reads one target-supported named register.
 The target adapter determines supported names rather than assuming every
 architecture has a particular ARM register set. `read_execution_state` is a
-read-only view of supported target execution state.
+read-only view of supported target execution state. A refused name says what to
+use instead: the tools for a register of the other class, or the supported
+names of the asked class on the connected core.
 
 `write_cpu_register`, `set_execution_state`, and `register_write` are distinct
 plan-locked mutations. This prevents read access from automatically becoming

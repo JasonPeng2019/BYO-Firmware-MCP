@@ -743,7 +743,10 @@ _GUIDANCE: Final = MappingProxyType(
             "and call board_validate only. If validation passes, "
             "the current board/connection hardware gate is stamped and normal planned hardware work "
             "may begin. If validation fails, follow its exact remedy and use the hidden setup tools "
-            "only when it routes to setup or repair. If no matching YAML exists, obtain the board's "
+            "only when it routes to setup or repair. The one other use is a deliberate change of an "
+            "existing board's policy, which setup_overview lists as optional_escalation: a new setup "
+            "plan with the same board name and MCU part number replaces that policy, and is how a "
+            "region confirmed in setup-lite is corrected. If no matching YAML exists, obtain the board's "
             "authoritative datasheet, call load_setup_tool for board_setup-plan, then populate this "
             "plan and finish setup before any hardware action or other *-plan tool.",
             "The all-NULL routing response is available before load_setup_tool. A populated setup "
@@ -773,6 +776,7 @@ _GUIDANCE: Final = MappingProxyType(
             "A matching healthy YAML needs only board_validate. Fresh or failed setup must finish, "
             "then board_validate must pass before hardware access; setup actions relock afterward.",
             {
+                "target_tier": "setup-full",
                 "mode": "setup",
                 "connection_id": "connection_1",
                 "display_name": "left controller",
@@ -1256,7 +1260,8 @@ def _render_null_response(
         "package-level MCU part number and authoritative local datasheet, never a board type or "
         "digest; only then load "
         "board_setup-plan and submit its populated plan. Hidden setup or repair is used only when "
-        "there is no matching profile or validation names that remedy."
+        "there is no matching profile, when validation names that remedy, or to deliberately "
+        "replace an existing board's policy (setup_overview's optional_escalation)."
         if definition.action_name == "board_setup"
         else "Use the disconnected recovery route only after normal connect or validation "
         "resolution fails. Call initialization_handshake and setup_overview to review the logical "
