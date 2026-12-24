@@ -11,11 +11,11 @@ package:
 
 - **Open-source version:** the source on the `chore/Proto-0.04` branch of the two
   repositories.
-- **Compiled product:** the installable packages. This means the published 0.1.8
-  preview and the 0.1.14 packages, which have been built but not published. The
-  0.1.14 packages were built from server commit `bf0068fe` and Installer commit
-  `c3102982`. The source still says version 0.1.14, so go by the commit, not the
-  version number.
+- **Compiled product:** the installable packages. This means the published
+  [0.1.14 preview](https://github.com/buh07/BYO-Releases/releases/tag/v0.1.14) and
+  the older previews. The 0.1.14 packages were built from server commit
+  `bf0068fe` and Installer commit `c3102982`. The source still says version
+  0.1.14, so go by the commit, not the version number.
 
 | # | Bug | Open-source version | Compiled product |
 | --- | --- | --- | --- |

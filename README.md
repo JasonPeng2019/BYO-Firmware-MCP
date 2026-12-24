@@ -17,9 +17,10 @@ authorization for a guarded operation.
 
 The source on this branch is version 0.1.14, and this README describes it. You
 can run the server from source as shown below, or install a ready-made package
-from [BYO-Installer](https://github.com/JasonPeng2019/BYO-Installer). The newest
-published package is the unsigned 0.1.8 preview, which is older than this source
-and does not have everything described here. The
+with [BYO-Installer](https://github.com/JasonPeng2019/BYO-Installer). The newest
+published package is the unsigned
+[0.1.14 preview](https://github.com/buh07/BYO-Releases/releases/tag/v0.1.14). This
+source has a few later fixes that are not in that package. The
 [product bug list](PRODUCT_BUGLIST.md) says which confirmed bugs are fixed in the
 source and which are still in the packages.
 
