@@ -15,6 +15,14 @@ The server is intentionally headless and client-neutral. It exposes its current
 tool surface through the MCP protocol; a visible tool is not, by itself,
 authorization for a guarded operation.
 
+The source on this branch is version 0.1.14, and this README describes it. You
+can run the server from source as shown below, or install a ready-made package
+from [BYO-Installer](https://github.com/JasonPeng2019/BYO-Installer). The newest
+published package is the unsigned 0.1.8 preview, which is older than this source
+and does not have everything described here. The
+[product bug list](PRODUCT_BUGLIST.md) says which confirmed bugs are fixed in the
+source and which are still in the packages.
+
 ## C/C++ code analysis
 
 Five C/C++ analysis tools are available without a board or setup:
@@ -81,6 +89,8 @@ server startup and hardware behavior continue normally.
 ## Server documentation
 
 - [Server guide](SERVER_GUIDE.md): setup, tool workflow, and safety model.
+- [Server reference](docs/server-reference.md): every tool, its inputs and the
+  rules behind it.
 - [Architecture](docs/architecture.md): runtime and state ownership.
 - [Client contract](docs/client-contract.md): MCP behavior and response contract.
 - [Plan-tool contract](docs/plan-tool-contract.md): guarded-operation plan fields.
@@ -151,7 +161,10 @@ succeeds only after it reads back every byte the artifact addresses and finds
 it unchanged. Before any reset or programming, a live target without a usable
 flash algorithm for each addressed byte is refused with
 `flash/unsupported-target`; a generic `cortex_m` connection is refused this way
-because its default memory map has no flash. A no-op, partial, or unreadable
+because its default memory map has no flash. If a no-setup board's exact chip
+support is not installed, reconnect with `device_pack` set to the chip's CMSIS
+`.pack` file so `flash_raw` can program it; see the
+[server guide](SERVER_GUIDE.md). A no-op, partial, or unreadable
 write fails with `flash/verification-failed`. A result reports `programming`
 (verified byte count and ranges) separately from `target_state` (`running`,
 `halted`, or `reset_state_unconfirmed`); an unconfirmed final reset leaves only
@@ -182,17 +195,17 @@ The server provides a guarded board-development surface:
 - **Firmware deployment:** bind the selected build output in a flash plan, verify it against the
   reviewed stable map at execution time, and flash the approved application. A successful flash
   is deployment evidence, not proof of behavior.
+- **Guarded mutation and recovery:** writes, execution changes, bootloader work, and recovery
+  require the current board gate, the exact `*-plan` action, and any required human permission.
+- **Per-board safety:** validation, plans, permissions, budgets, and results never transfer between
+  connections. Disconnects and new server runs require validation; stable-map problems use the
+  server's refresh path.
 
 `find_symbol`, `read_memory_symbol`, and symbol-backed `write_memory` accept the current project's
 ELF explicitly. Pass `elf_artifact` after a server restart; within one uninterrupted Server Run, a
 successful application flash also creates a temporary convenience binding. The server never swaps
 in implicit checkout firmware as another project's symbol table, and symbol addresses remain
 subject to the board's memory-map containment policy.
-- **Guarded mutation and recovery:** writes, execution changes, bootloader work, and recovery
-  require the current board gate, the exact `*-plan` action, and any required human permission.
-- **Per-board safety:** validation, plans, permissions, budgets, and results never transfer between
-  connections. Disconnects and new server runs require validation; stable-map problems use the
-  server's refresh path.
 
 Always follow live MCP guidance. Visibility is not authorization: guarded actions use an all-null
 `*-plan` guidance call, the returned populated plan submission, then the paired action.
@@ -210,6 +223,3 @@ uv run --locked pyocd-collect-artifacts --help
 The server does not require a particular IDE or build system. Build with the project's native
 tooling, then optionally normalize its explicit outputs with the small collector
 (`pyocd-collect-artifacts`, above).
-
-Historical implementation notes, progress material, test material, and generated
-runtime state are kept outside the server in `../archive/BYO-Firmware-MCP-20260731/`.
