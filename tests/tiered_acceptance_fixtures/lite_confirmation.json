@@ -39,7 +39,7 @@
   "flash": {
     "backend_target": "nrf52840",
     "erase_sectors": [
-      {"start": "0x00004000", "size": 4096}
+      {"start": "0x00004000", "end": "0x00005000"}
     ]
   },
   "recovery": null

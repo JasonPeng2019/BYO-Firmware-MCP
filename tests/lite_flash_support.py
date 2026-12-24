@@ -90,7 +90,7 @@ def observe(test, **data):
 
 
 class PublicActions:
-    def invoke(self, name, parameters):
+    def invoke(self, name, parameters, *, batched=False):
         plan = name + "-plan"
         public_text(
             self.server,
@@ -127,8 +127,12 @@ class PublicActions:
             args["user_permission"] = "one-time"
         accepted = json.loads(public_text(self.server, plan, args))
         self.assertEqual(accepted["status"], "plan_accepted", accepted)
+        call = {"board_id": self.board_id, **parameters}
         try:
-            response = public_text(self.server, name, {"board_id": self.board_id, **parameters})
+            if batched:
+                actions = [{"tool_name": name, "arguments": call}]
+                name, call = "action_batch", {"board_id": self.board_id, "actions": actions}
+            response = public_text(self.server, name, call)
         except ToolError as exc:
             response = str(exc)
         observe(

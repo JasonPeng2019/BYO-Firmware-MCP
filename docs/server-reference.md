@@ -53,8 +53,8 @@ Missing fresh diagnostics are incomplete, never empty clean evidence.
 
 The service parses project config every call and controls one lazy owned process.
 Status probes only the executable and leaves LSP/indexing stopped. Source launches
-use PATH; explicit managed context refuses unresolved manifest mapping without
-PATH substitution. Packaging/four-platform installed acceptance remains pending.
+use PATH. Installed packages use the clangd listed in their runtime manifest, and
+report `unavailable` rather than substitute PATH when it is missing or damaged.
 
 ## 2. Major components
 
@@ -387,6 +387,7 @@ surface by responsibility. Consult `tools/list` for the live schema.
 | `load_setup_tool` | exposes detailed guidance for one setup/validation workflow in this run |
 | `continue_setup` | supplies an exact server-requested setup continuation |
 | `get_setup_status` | reports readiness and non-authoritative build guidance |
+| `get_capabilities` | reports the board's tier and its preferred safe and raw routes |
 | `board_safety_refresh` | rederives/rechecks the durable map from replayed evidence |
 | `board_validate` | checks the current connection/policy; FULL also proves identity and opens its gate |
 | `get_discovery_hook_contract` | returns the hook contract without executing it |
@@ -397,12 +398,40 @@ surface by responsibility. Consult `tools/list` for the live schema.
 | `server_health_check` | returns monitor/store/delivery health without changing board authority |
 | `report_agent_issue` | submits a structured agent-observed issue to the passive monitor |
 | `submit_routine_checkin` | records and submits a routine work/check-in summary when due or requested |
+| `board_policy_restore` | restores a missing or damaged committed policy generation from an exact local backup, without hardware I/O; exposed through `load_setup_tool` |
+| `unlock_operator` | turns a human-invoked `$downgrade` grant into a one-time permission; it does not unlock a chip |
+| `downgrade` | spends that permission and returns the board to no-setup |
+
+### Raw tools
+
+Raw tools act on exactly what the caller names, without a plan or a safety-map
+check. No-setup and setup-lite boards may use them; every setup-lite raw reply
+carries a bypass warning to show the human. Setup-full refuses them. They need a
+connected board, except the serial tools; `read_serial_raw` needs one only with
+`reset_on_open=true`.
+
+| Tool | Inputs besides `board_id` | What it does |
+| --- | --- | --- |
+| `read_memory_raw` | `address`, `width=32`, `length` | reads an explicit address |
+| `write_memory_raw` | `address`, `value`, `width=32` | writes one 8/16/32-bit value |
+| `register_write_raw` | `address`, `value`, `width=32` | writes a memory-mapped register; no read-modify-write |
+| `write_cpu_register_raw` | `name`, `value` | writes a core register the target supports |
+| `set_execution_state_raw` | `name`, `value` | writes an execution-state register |
+| `set_breakpoint_raw` | `address` | sets a breakpoint at an exact address |
+| `reset_and_halt_raw` | none | resets and halts |
+| `flash_raw` | `artifact`, `base_address` | programs and reads back an artifact; `base_address` is required for a `.bin` |
+| `target_unlock_raw` | `recovery_mechanism` | erases the whole device; needs a fresh human `$mass-erase` grant |
+| `read_serial_raw` | `port`, `baudrate`, `expected_text`, `read_seconds`, `reset_on_open` | bounded capture from an explicit port |
+| `write_serial_raw` | `port`, `baudrate`, `text`, `append_newline`, `timeout_seconds` | bounded write to an explicit port |
+| `serial_exchange_raw` | `port`, `baudrate`, `steps`, and the same optional ready and timing fields as `serial_exchange` | bounded send-and-expect exchange |
 
 ### Connection and inspection
 
-`connect(board_id)` is profile-only: it resolves the named project profile and
-profile-matched probe, with no target, UID, external config, or environment
-override accepted. `disconnect(board_id)` releases that board's live resources
+For a setup-lite or setup-full board, `connect(board_id)` resolves the named
+project profile and profile-matched probe, and accepts no `probe_uid`, `target`,
+or `device_pack`. A no-setup board may supply `probe_uid`, and either `target` or
+`device_pack`. No tier accepts an external config or environment override.
+`disconnect(board_id)` releases that board's live resources
 and clears its run-scoped authority. `get_board_info`, `get_state`,
 `read_cpu_register`, `read_execution_state`, `find_symbol`, and
 `read_memory_symbol` provide non-mutating inspection through a connected board
@@ -870,10 +899,13 @@ other reconnect inherits the old continuation.
 
 ### D.1 Normal and exceptional connection
 
-Normal `connect(board_id)` is profile-only. It loads the project profile,
-replays its support binding, resolves the profile-matched/assigned probe, opens
-one managed target session, and records routing state. It refuses extra manual
-target, probe UID, or board-config arguments rather than silently ignoring them.
+For a setup-lite or setup-full board, normal `connect(board_id)` loads the
+project profile, replays its support binding, resolves the
+profile-matched/assigned probe, opens one managed target session, and records
+routing state. It refuses `probe_uid`, `target`, and `device_pack` rather than
+silently ignoring them. A no-setup board has no profile to follow, so it may
+supply `probe_uid`, and either `target` or `device_pack`. No tier accepts a
+board-config argument.
 
 `connect_override` is available only through `connect_override-plan`; it accepts
 nullable `probe_uid`, `target_override`, and `external_board_config` solely for
@@ -974,7 +1006,7 @@ one-way allocation history might be unrecoverable.
 
 | Tool | Inputs | Exact effect | Authority consequence |
 | --- | --- | --- | --- |
-| `connect` | `board_id` | opens profile-derived managed target session; halts the core unless the profile's connect mode is `attach`, and the reply says so and names `resume` | no gate merely from connection |
+| `connect` | `board_id`; no-setup boards only: `probe_uid`, and either `target` or `device_pack` | opens a managed target session, from the profile for a setup-lite or setup-full board; halts the core unless the profile's connect mode is `attach`, and the reply says so and names `resume` | no gate merely from connection |
 | `disconnect` | `board_id` | closes named target/UART resources only | clears named proof/gate |
 | `get_board_info` | `board_id` | returns active profile/routing facts | read-only |
 | `get_state` | `board_id` | queries observable core run state | read-only |
@@ -1117,7 +1149,9 @@ surrounding whitespace, and no nested `action_batch`. Monitor actions are not
 batchable because they have no board scope and must not enter the board
 serialization path. Children run in order through ordinary dispatch. Execution
 stops on the first exception and reports `batch_completed` or `batch_failed`,
-completed children, failing index/tool, and typed error.
+completed children, failing index/tool, and typed error. When a setup-lite safety
+check refuses a child, the failure carries that refusal's own code, such as
+`safety/geometry-incomplete`.
 
 `collect_build_artifacts` takes a destination plus only explicit ELF/HEX/BIN/map
 paths that a native build actually produced. The destination must be new or

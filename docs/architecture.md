@@ -37,7 +37,8 @@ bytes. Applicable `.clangd` fragment conditions/precedence are validated without
 changing source or configuration. `code_analysis_runtime.py` owns explicit
 `AnalysisRuntimeContext` and bounded cached executable probes. The validated
 sidecar hands context over before server composition; the handshake cannot redirect it.
-Managed manifest mapping is intentionally unavailable pending packaging acceptance.
+A managed launch resolves clangd only through the installed runtime's manifest and
+never substitutes PATH.
 
 `adapters/clangd.py` owns the persistent `popen_owned` child, binary LSP byte
 framing, serialized writes, routed request IDs, required server-request responses,
@@ -226,9 +227,12 @@ Every refusal occurs before the corresponding backend mutation and names the
 required remedy.
 
 Normal connection is structurally separate from manual override. The visible
-`connect(board_id)` schema and handler resolve only the named project profile,
-disable launch-environment probe/config fallbacks, and reject unknown
-fields before backend dispatch. The hidden `connect_override` retains explicit
+`connect` tool resolves only the named project profile for a setup-lite or
+setup-full board, and refuses `probe_uid`, `target`, and `device_pack` there. A
+no-setup board has no committed profile route, so it may supply `probe_uid`, and
+either `target` or `device_pack`. In every tier the handler disables
+launch-environment probe/config fallbacks and rejects unknown fields before
+backend dispatch. The hidden `connect_override` retains explicit
 run-scoped probe, target, and external-config values behind its plan. Batch
 children traverse the same strict FastMCP argument model, so batching cannot
 reintroduce the removed public override channel.

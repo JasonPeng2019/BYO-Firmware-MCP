@@ -143,10 +143,13 @@ plan instead of retrying the hidden action.
 
 ## Connection routing
 
-Use visible `connect` only with the server-generated `board_id`. It is a
-profile-only action: do not supply or infer a probe UID, pyOCD target, external
-board-config path, or launch-environment override. Unknown fields are rejected
-through direct MCP dispatch and through `action_batch`.
+For a setup-lite or setup-full board, use visible `connect` only with the
+server-generated `board_id`. It then uses the saved profile: do not supply or
+infer a probe UID, pyOCD target, or device pack. A no-setup board may also take
+`probe_uid`, and either `target` or `device_pack`, as described above. No tier
+accepts an external board-config path or launch-environment override here.
+Unknown fields are rejected through direct MCP dispatch and through
+`action_batch`.
 
 Connection identifiers issued by `setup_overview` are opaque server tokens, not
 probe serial numbers. Pass them back exactly as received. The server re-resolves
@@ -467,8 +470,11 @@ enum, unsigned integer or hexadecimal byte addresses, `start < end` (exclusive
 end), literal boolean permissions, positive integer PDF page numbers, and
 nonblank names/notes. Unknown regions stay omitted; at least one is required.
 Flash requires exactly `backend_target` (matching target text or null) and
-`erase_sectors` (list; `[]` when unknown). Confirmed sectors use integer `start`
-and exclusive `end`, with optional `bank`. Recovery is null unless documented;
+`erase_sectors` (list; `[]` when unknown). Each confirmed sector is an object with
+`start` and exclusive `end` (unsigned integers or hexadecimal text, `start < end`)
+and an optional `bank`. A row that breaks this returns
+`setup/lite-confirmation-invalid` naming `flash.erase_sectors[<index>]`; correct
+it and resubmit while the continuation is active. Recovery is null unless documented;
 otherwise it requires exactly `mechanism: "backend_mass_erase"`, `source_pages`,
 and `source_note`, plus confirmed `physical_flash` regions and complete covering
 erase sectors. Null target/recovery makes no claim of flash/recovery support.

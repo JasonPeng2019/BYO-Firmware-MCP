@@ -372,6 +372,29 @@ def normalize_lite_confirmation(board_id: str, response: Mapping[str, object]) -
     )
 
 
+def accept_lite_confirmation(board_id: str, response: Mapping[str, object]) -> LiteConfirmation:
+    """Validate a newly submitted confirmation, including every erase-sector row.
+
+    Only a new answer is held to the row check. Saved maps are read back through
+    ``normalize_lite_confirmation``: a map saved before this check existed may hold
+    a bad row, and rejecting it there would block the whole board instead of only
+    the flash calls that need the row.
+    """
+
+    confirmation = normalize_lite_confirmation(board_id, response)
+    flash = confirmation.map_snapshot["flash"]
+    assert isinstance(flash, Mapping)
+    sectors = flash["erase_sectors"]
+    assert isinstance(sectors, list)
+    for index, row in enumerate(sectors):
+        field = f"flash.erase_sectors[{index}]"
+        if not isinstance(row, Mapping) or "start" not in row or "end" not in row:
+            raise LiteConfirmationError(f"{field} must be an object containing start and end")
+        if _address(row["start"], f"{field}.start") >= _address(row["end"], f"{field}.end"):
+            raise LiteConfirmationError(f"{field} must have start < end")
+    return confirmation
+
+
 def native_lite_recovery_disclosure(board_id: str, map_snapshot: Mapping[str, object]):
     """Revalidate and derive the exact native recovery disclosure from a committed map."""
 

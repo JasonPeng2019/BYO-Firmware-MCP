@@ -5,6 +5,7 @@ from tests.lite_flash_support import FullGenericAllocationCase
 from tests.lite_flash_support import PublicActions, fresh_full_project, observe
 
 import hashlib
+import json
 import unittest
 
 
@@ -117,6 +118,27 @@ class LiteApplicationFlashTests(PublicActions, unittest.TestCase):
                 response = self.invoke("flash_application", {"artifact": str(self.artifact)})
                 self.assertIn(message, response)
                 self.assertNotIn("No active full safety snapshot", response)
+                self.assertEqual(self.backend.calls, before)
+
+    def test_public_lite_batch_reports_the_code_of_the_refusal_that_happened(self):
+        app = region("application_flash", FLASH, FLASH + 0x100)
+        prohibited = region("prohibited", FLASH + 7, FLASH + 8)
+        cases = [
+            ([app, prohibited], None, "safety/lite-containment-refused"),
+            ([app], [{"start": FLASH, "end": FLASH + 8}], "safety/geometry-incomplete"),
+            # A map saved before setup checked its rows still loads; only the flash refuses.
+            ([app], ["0x08000000-0x08000100"], "safety/lite-flash-evidence-unavailable"),
+        ]
+        for rows, sectors, code in cases:
+            with self.subTest(code=code):
+                self.commit(rows, sectors)
+                before = list(self.backend.calls)
+                response = self.invoke(
+                    "flash_application", {"artifact": str(self.artifact)}, batched=True
+                )
+                failure = json.loads(response.split("\n", 1)[0])["failure"]
+                refused = json.loads(failure["result"])
+                self.assertEqual((refused["status"], refused["code"]), ("refused", code))
                 self.assertEqual(self.backend.calls, before)
 
 

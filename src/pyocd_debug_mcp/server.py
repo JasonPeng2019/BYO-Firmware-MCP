@@ -157,10 +157,10 @@ from pyocd_debug_mcp.capabilities.manual_permissions import (
 from pyocd_debug_mcp.capabilities.lite import (
     LiteConfirmation,
     LiteConfirmationError,
+    accept_lite_confirmation,
     conservative_lite_proposal,
     lite_confirmation_form,
     native_lite_recovery_disclosure,
-    normalize_lite_confirmation,
 )
 from pyocd_debug_mcp.capabilities.policy import (
     CapabilityPolicyConflict,
@@ -4296,7 +4296,7 @@ def _tiered_batch_child_error(
     tool_name: str,
     error: BaseException,
 ) -> Any | None:
-    """Preserve a late lite containment refusal as a structured failed child.
+    """Preserve a late lite safety refusal, with its own code, as a structured failed child.
 
     Plan submission intentionally does not grant a range forever: the guarded
     child rechecks the immutable map just before target I/O.  That recheck is a
@@ -4309,18 +4309,21 @@ def _tiered_batch_child_error(
     state = _tier_router.state_for(board_id)
     if state.tier is not Tier.SETUP_LITE:
         return None
-    message = str(error).split("\n", 1)[0]
-    if "setup-lite map" not in message:
+    # The MCP layer wraps a handler's exception, so the refusal is its cause.
+    refusal: BaseException | None = error
+    while refusal is not None and not isinstance(refusal, SafetyPolicyError):
+        refusal = refusal.__cause__
+    if refusal is None:
         return None
     return json.dumps(
         {
             "schema_version": 1,
             "status": "refused",
-            "code": "safety/lite-containment-refused",
+            "code": refusal.code,
             "board_id": board_id,
             "tier": state.tier.value,
             "operation": tool_name,
-            "message": message,
+            "message": str(error).split("\n", 1)[0],
         },
         sort_keys=True,
     )
@@ -8786,7 +8789,7 @@ def _setup_continue_response(
     phase = _setup_workflow.continuation_phase(continuation_id)
     if _setup_target_tier(board_id) is Tier.SETUP_LITE and phase is SetupPhase.SAFETY_RESEARCH:
         try:
-            _setup_lite_confirmations[board_id] = normalize_lite_confirmation(board_id, response)
+            _setup_lite_confirmations[board_id] = accept_lite_confirmation(board_id, response)
         except LiteConfirmationError as exc:
             raise ResearchError("setup/lite-confirmation-invalid", str(exc)) from exc
         return {

@@ -108,10 +108,10 @@ and requests an absolute-path re-export. Relative working directories with
 absolute source paths remain supported when the native target command is valid;
 shared parsing retains project-relative resolution and original database bytes.
 
-Source use resolves clangd on PATH and reports that origin. Managed sidecars pass
-validated project/runtime context explicitly and currently report `unavailable`
-until packaging supplies an accepted executable/data manifest. A failed managed
-resolution never substitutes PATH. No release versions/layouts are selected here.
+Source use resolves clangd on PATH and reports that origin. Installed packages use
+the clangd listed in their own runtime manifest. If that copy is missing or
+damaged, the tools report `unavailable`; restore or reinstall the package. A
+failed managed resolution never substitutes PATH.
 Windows batch wrappers are unsupported; use native executables for clangd and
 query drivers so the service never interprets shell commands.
 

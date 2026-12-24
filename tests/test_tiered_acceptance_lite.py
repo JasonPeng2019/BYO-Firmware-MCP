@@ -610,6 +610,11 @@ class TieredLiteEvidenceAcceptanceTests(unittest.TestCase):
                 dropped = required[-1]
                 with self.assertRaisesRegex(Exception, rf"missing fields: response\.{dropped}"):
                     reply({name: value for name, value in answer.items() if name != dropped})
+                flash = answer["flash"]
+                assert isinstance(flash, dict)
+                for row in ("0x0-0x1000", {"start": "0x0"}, {"start": "0x1000", "end": "0x0"}):
+                    with self.assertRaisesRegex(Exception, r"flash\.erase_sectors\[0\]"):
+                        reply({**answer, "flash": {**flash, "erase_sectors": [row]}})
                 self.assertEqual(json.loads(reply(answer))["accepted"], "lite_confirmation")
 
                 paired = accepted["paired_action_fallbacks"]

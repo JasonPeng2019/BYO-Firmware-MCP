@@ -23,11 +23,10 @@ Five C/C++ analysis tools are available without a board or setup:
 selected native build's `compile_commands.json`. Start with status; see
 [analysis setup and recovery](SERVER_GUIDE.md#cc-code-analysis).
 
-Source launches resolve clangd from development PATH. Managed launches require
-the accepted runtime manifest mapping; that packaging prerequisite is still
-unresolved, so they currently report `unavailable`. Queries never install tools,
-build firmware, or grant hardware permissions. No bundled-platform readiness is
-claimed by this server change.
+Source launches resolve clangd from development PATH. Installed packages use the
+clangd they ship with and never fall back to PATH; if that copy is missing or
+damaged, the tools report `unavailable`. Queries never install tools, build
+firmware, or grant hardware permissions.
 
 ## Run
 
@@ -85,6 +84,8 @@ server startup and hardware behavior continue normally.
 - [Architecture](docs/architecture.md): runtime and state ownership.
 - [Client contract](docs/client-contract.md): MCP behavior and response contract.
 - [Plan-tool contract](docs/plan-tool-contract.md): guarded-operation plan fields.
+- [Product bug list](PRODUCT_BUGLIST.md): confirmed bugs, and which versions have
+  the fix.
 - [Sentry evidence](sentry-evidence/README.md): final passing test suite,
   specifications, plans, and recorded results for the Sentry monitor/logger work.
 
@@ -94,8 +95,8 @@ server startup and hardware behavior continue normally.
 
 Each named logical board has an explicit project-local safety tier. A newly
 named board is `no-setup`: use `connect` with a current `setup_overview`
-assignment or an explicit `probe_uid` (optionally a `target` override), and
-the `*_raw` tools when the operator deliberately
+assignment or an explicit `probe_uid` (optionally with a `target` override or a
+`device_pack`, never both), and the `*_raw` tools when the operator deliberately
 owns unbounded-address risk. `setup-lite` adds confirmed coarse map containment
 and retains raw escape hatches; every lite raw response instructs the agent to
 display that bypass warning to the human. `setup-full` preserves the existing
